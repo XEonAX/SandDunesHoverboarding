@@ -2,12 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#101621" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#30252e" />
     <title>Undulation</title>
   </head>
   <body>
-    <main class="shell">
+    <main class="ride">
+      <div id="viewport" class="viewport" aria-label="Hoverboard terrain"></div>
+
       <header class="topbar">
         <div class="identity">
           <span class="mark" aria-hidden="true">∿</span>
@@ -18,27 +20,57 @@
         </button>
       </header>
 
-      <section id="arena" class="arena" aria-label="Marble course">
-        <div id="viewport" class="viewport"></div>
-        <div class="objective">
-          <h2 id="objective-title">Roll through all three rings</h2>
-          <p id="progress" class="progress" role="status">Loading physics…</p>
+      <p id="loading" class="loading" role="status">Loading terrain…</p>
+
+      <aside id="telemetry" class="telemetry" aria-label="Ride telemetry" hidden>
+        <div class="speed">
+          <span class="speed-value" id="speed">0</span>
+          <span class="unit">km/h</span>
         </div>
-      </section>
+        <div class="ride-stats">
+          <span id="efficiency">100% thrust</span>
+          <span><span id="distance">0 m</span> traveled</span>
+          <span id="energy" class="energy" hidden></span>
+        </div>
+      </aside>
+
+      <aside id="landing" class="landing" aria-label="Landing guide" hidden>
+        <div class="landing-readout">
+          <span id="landing-angle"></span>
+          <span id="landing-quality"></span>
+        </div>
+        <meter id="landing-meter" min="0" max="1" optimum="1" value="1" aria-label="Landing recovery"></meter>
+        <p id="landing-trim" class="landing-trim" hidden></p>
+        <p id="flare-charge" class="energy"></p>
+        <div class="touch-trim" aria-label="Air trim controls">
+          <button type="button" data-key="KeyI">Nose up</button>
+          <button type="button" data-key="KeyK">Nose down</button>
+          <button type="button" data-key="KeyJ">Roll left</button>
+          <button type="button" data-key="KeyL">Roll right</button>
+        </div>
+      </aside>
 
       <footer class="controls" aria-label="Controls">
         <div class="keyboard-controls">
-          <div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <span>or arrow keys to roll</span></div>
-          <div><kbd>Space</kbd> <span>Brake</span></div>
+          <div><kbd>W</kbd> <span>Throttle</span></div>
+          <div><kbd>A</kbd> <kbd>D</kbd> <span>Spin</span></div>
+          <div><kbd>Q</kbd> <kbd>E</kbd> <span>Strafe</span></div>
+          <div><kbd>S</kbd> <span>Brake</span></div>
+          <div><kbd>Space</kbd> <span>Hop</span></div>
+          <div><kbd>I J K L</kbd> <span>Air trim</span></div>
         </div>
         <div class="touch-controls">
-          <div class="direction-pad">
-            <button type="button" data-key="ArrowLeft" aria-label="Roll left">←</button>
-            <button type="button" data-key="ArrowUp" aria-label="Roll forward">↑</button>
-            <button type="button" data-key="ArrowDown" aria-label="Roll backward">↓</button>
-            <button type="button" data-key="ArrowRight" aria-label="Roll right">→</button>
+          <div class="touch-group">
+            <button type="button" data-key="ArrowLeft" aria-label="Spin left">↶</button>
+            <button type="button" data-key="ArrowRight" aria-label="Spin right">↷</button>
+            <button type="button" data-key="KeyQ" aria-label="Strafe left">←</button>
+            <button type="button" data-key="KeyE" aria-label="Strafe right">→</button>
           </div>
-          <button type="button" data-key="Space">Brake</button>
+          <div class="touch-group">
+            <button type="button" data-key="Space">Hop</button>
+            <button type="button" data-key="ArrowDown">Brake</button>
+            <button type="button" data-key="ArrowUp" class="throttle">Go</button>
+          </div>
         </div>
       </footer>
     </main>
