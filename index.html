@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101621" />
+    <title>Undulation</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div class="identity">
+          <span class="mark" aria-hidden="true">∿</span>
+          <h1>Undulation</h1>
+        </div>
+        <button id="reset" class="reset" type="button" disabled>
+          <span aria-hidden="true">↻</span> Reset <kbd>R</kbd>
+        </button>
+      </header>
+
+      <section id="arena" class="arena" aria-label="Marble course">
+        <div id="viewport" class="viewport"></div>
+        <div class="objective">
+          <h2 id="objective-title">Roll through all three rings</h2>
+          <p id="progress" class="progress" role="status">Loading physics…</p>
+        </div>
+      </section>
+
+      <footer class="controls" aria-label="Controls">
+        <div class="keyboard-controls">
+          <div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <span>or arrow keys to roll</span></div>
+          <div><kbd>Space</kbd> <span>Brake</span></div>
+        </div>
+        <div class="touch-controls">
+          <div class="direction-pad">
+            <button type="button" data-key="ArrowLeft" aria-label="Roll left">←</button>
+            <button type="button" data-key="ArrowUp" aria-label="Roll forward">↑</button>
+            <button type="button" data-key="ArrowDown" aria-label="Roll backward">↓</button>
+            <button type="button" data-key="ArrowRight" aria-label="Roll right">→</button>
+          </div>
+          <button type="button" data-key="Space">Brake</button>
+        </div>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
