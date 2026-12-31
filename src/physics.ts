@@ -1,25 +1,30 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { MathUtils, Quaternion, Vector3 } from 'three';
+import { MathUtils, Quaternion, Vector3, type Vector3Like } from 'three';
 import { clearHull, inwardExhaustLimit, liftMounts } from './board';
 import type { Terrain, TerrainTile } from './terrain';
 
 export const fixedStep = 1 / 60;
-export const flightCapacity = 18_000;
+export const flightCapacity = 120_000;
 const gravity = 9.81;
+const horizontalDrag = 0.11;
+const verticalDrag = 0.08;
 const hoverHeight = 1.2;
+const landingClearance = 2.0;
 const liftClearance = hoverHeight + liftMounts[0][1];
 const flightAcceleration = 29;
-const boostAcceleration = 36;
+const boostAcceleration = 54;
 const driveAcceleration = 16;
 const driveCutoff = 56;
 const flightIdlePower = 3500;
 const flightEfficiency = 0.85;
+const boostIdlePower = 1500;
+const boostEfficiency = 0.98;
 const recoveryEfficiency = 0.72;
 const fullDriveAlignment = Math.cos(MathUtils.degToRad(8));
 const commandStep = fixedStep / 0.2;
 const liftRiseBlend = 1 - Math.exp(-fixedStep / 0.045);
 const liftFallBlend = 1 - Math.exp(-fixedStep / 0.10);
-const gimbalStep = MathUtils.degToRad(1080) * fixedStep;
+const gimbalStep = MathUtils.degToRad(900) * fixedStep;
 const maxJetAcceleration = 76;
 const coastTrimAcceleration = 19;
 const airTrimRate = 5.8;
@@ -89,6 +94,13 @@ export async function createPhysics(terrain: Terrain) {
   const right = new Vector3();
   const up = new Vector3();
   const surfaceNormal = new Vector3();
+  const guideNormal = new Vector3();
+  const guideRotation = new Quaternion();
+  const guideUp = new Vector3();
+  const guideForward = new Vector3();
+  const guideRight = new Vector3();
+  const forecastDrive = new Vector3();
+  const forecastPoint = new Vector3();
   const forwardTangent = new Vector3();
   const rightTangent = new Vector3();
   const tangentVelocity = new Vector3();
@@ -108,7 +120,7 @@ export async function createPhysics(terrain: Terrain) {
   const liftJets = liftMounts.map(([x, y, z]) => ({
     mount: new Vector3(x, y, z), position: new Vector3(),
     axis: worldUp.clone(), direction: new Vector3(),
-    support: 0, free: 0, powered: 0, coastThrust: 0, coastAligned: false, power: 0,
+    support: 0, free: 0, powered: 0, pitchLever: 0, coastThrust: 0, coastAligned: false, power: 0,
   }));
   let lean = 0;
   let steer = 0;
@@ -126,15 +138,56 @@ export async function createPhysics(terrain: Terrain) {
   let forwardAcceleration = 0;
   let airborne = false;
   let takeoffLean = 0;
-  let takeoffDriveTime = 0;
   let pendingEnergy = 0;
   let storedEnergy = 0;
   let slopeAngle = 0;
-  let landingAngle = 0;
-  let landingQuality = 1;
-  let pitchAdjustment = 0;
-  let rollAdjustment = 0;
   let efficiency = 1;
+
+  function sampleSurfaceNormal(x: number, z: number, normal: Vector3) {
+    const footprint = 2;
+    return normal.set(
+      groundHeight(x - footprint, z) - groundHeight(x + footprint, z),
+      2 * footprint,
+      groundHeight(x, z - footprint) - groundHeight(x, z + footprint),
+    ).normalize();
+  }
+
+  function predictLanding(position: Vector3Like, velocity: Vector3Like) {
+    // Extrapolate motion with gravity, drag, and held forward drive. Paid thrust can change at any frame.
+    const verticalAcceleration = forecastDrive.y - gravity;
+    function gapAt(time: number) {
+      const horizontalTravel = -Math.expm1(-horizontalDrag * time) / horizontalDrag;
+      const verticalTravel = -Math.expm1(-verticalDrag * time) / verticalDrag;
+      const horizontalDriveTime = (time - horizontalTravel) / horizontalDrag;
+      forecastPoint.set(
+        position.x + velocity.x * horizontalTravel + forecastDrive.x * horizontalDriveTime,
+        position.y + velocity.y * verticalTravel + verticalAcceleration * (time - verticalTravel) / verticalDrag,
+        position.z + velocity.z * horizontalTravel + forecastDrive.z * horizontalDriveTime,
+      );
+      return forecastPoint.y - groundHeight(forecastPoint.x, forecastPoint.z) - landingClearance;
+    }
+
+    const sampleStep = MathUtils.clamp(3 / Math.max(1, Math.hypot(velocity.x, velocity.z)), 0.045, 0.16);
+    let previousTime = 0;
+    let previousGap = gapAt(0);
+    for (let time = sampleStep; time <= 8; time += sampleStep) {
+      const gap = gapAt(time);
+      if (previousGap > 0 && gap <= 0) {
+        let early = previousTime;
+        let late = time;
+        for (let pass = 0; pass < 7; pass++) {
+          const middle = (early + late) / 2;
+          if (gapAt(middle) > 0) early = middle;
+          else late = middle;
+        }
+        gapAt(late);
+        return { x: forecastPoint.x, z: forecastPoint.z, seconds: late };
+      }
+      previousTime = time;
+      previousGap = gap;
+    }
+    return undefined;
+  }
 
   function addTerrain(tile: TerrainTile) {
     const collider = world.createCollider(
@@ -153,10 +206,9 @@ export async function createPhysics(terrain: Terrain) {
     liftTime = distance = acceleration = forwardAcceleration = 0;
     airborne = false;
     takeoffLean = 0;
-    takeoffDriveTime = 0;
-    pendingEnergy = storedEnergy = slopeAngle = landingAngle = 0;
-    landingQuality = efficiency = 1;
-    pitchAdjustment = rollAdjustment = 0;
+    pendingEnergy = storedEnergy = slopeAngle = 0;
+    efficiency = 1;
+    forecastDrive.set(0, 0, 0);
     for (const jet of liftJets) {
       jet.axis.copy(worldUp);
       jet.support = jet.power = 0;
@@ -185,12 +237,7 @@ export async function createPhysics(terrain: Terrain) {
     right.set(1, 0, 0).applyQuaternion(rotation);
 
     const clearance = position.y - groundHeight(position.x, position.z);
-    const footprint = 2;
-    surfaceNormal.set(
-      groundHeight(position.x - footprint, position.z) - groundHeight(position.x + footprint, position.z),
-      2 * footprint,
-      groundHeight(position.x, position.z - footprint) - groundHeight(position.x, position.z + footprint),
-    ).normalize();
+    sampleSurfaceNormal(position.x, position.z, surfaceNormal);
     const alignment = up.dot(surfaceNormal);
     const normalSpeed = surfaceNormal.dot(velocity);
     const closingSpeed = Math.max(0, -normalSpeed);
@@ -198,10 +245,6 @@ export async function createPhysics(terrain: Terrain) {
     const groundBlend = 1 - MathUtils.smoothstep(clearance, 1.65, 3.55);
     const driveBlend = groundBlend * MathUtils.smoothstep(alignment, 0.12, 0.76);
     slopeAngle = MathUtils.radToDeg(surfaceNormal.angleTo(worldUp));
-    landingAngle = MathUtils.radToDeg(up.angleTo(surfaceNormal));
-    landingQuality = MathUtils.smoothstep(alignment, 0, 1);
-    pitchAdjustment = MathUtils.radToDeg(Math.atan2(-forward.dot(surfaceNormal), alignment));
-    rollAdjustment = MathUtils.radToDeg(Math.atan2(right.dot(surfaceNormal), alignment));
     efficiency = MathUtils.smoothstep(alignment, Math.cos(Math.PI / 3), fullDriveAlignment);
 
     // Start arresting a fast descent sooner and taper continuously into the hover suspension.
@@ -215,7 +258,8 @@ export async function createPhysics(terrain: Terrain) {
       airborne = true;
       takeoffLean = input.lean;
     }
-    if (airborne && clearance < 2.0 && normalSpeed <= 0) {
+    if (airborne && clearance < landingClearance && normalSpeed <= 0) {
+      const landingQuality = MathUtils.smoothstep(alignment, 0, 1);
       storedEnergy = Math.min(flightCapacity, storedEnergy + pendingEnergy * landingQuality);
       pendingEnergy = 0;
       airborne = false;
@@ -239,13 +283,15 @@ export async function createPhysics(terrain: Terrain) {
     drive.copy(forwardTangent).multiplyScalar((forwardThrust - reverseThrust) * efficiency);
     drive.addScaledVector(rightTangent, 6 * driveBlend * steer * MathUtils.smoothstep(speed, 0, 12));
     drive.addScaledVector(tangentVelocity, -brake * Math.min(3.1, 21 / Math.max(tangentVelocity.length(), 0.01)));
-    // Keep held drive continuous as terrain support falls away, then coast unless the pilot spends reserve.
-    const carryingDrive = input.lean > 0 && (airborne ? takeoffLean > 0 : groundBlend < 1 && normalSpeed > 0.2);
-    if (carryingDrive) takeoffDriveTime += fixedStep;
-    else if (!airborne) takeoffDriveTime = 0;
+    // Ground drive hands over to nose-directed thrust until the pilot releases W.
+    const carryingDrive = input.lean > 0 && (airborne ? takeoffLean > 0
+      : groundBlend < 1 && (normalSpeed > 0.2 || velocity.y > 0.4));
     const takeoffDrive = carryingDrive ? driveAcceleration * (1 - groundBlend) * Math.max(0, lean) : 0;
-    const carryThrust = takeoffDrive * driveLimit * (1 - MathUtils.smoothstep(takeoffDriveTime, 0.08, 0.55));
+    const airDriveLimit = MathUtils.clamp(1 - forward.dot(velocity) / driveCutoff, 0, 1);
+    // Free drive can carry speed through a jump, but its upward component cannot sustain hovering.
+    const carryThrust = Math.min(takeoffDrive * airDriveLimit, 0.85 * gravity / Math.max(forward.y, 0.01));
     drive.addScaledVector(forward, carryThrust);
+    forecastDrive.copy(forward).multiplyScalar(carryThrust);
 
     if (!input.lift) liftArmed = true;
     if (storedEnergy <= 0 && input.lift) {
@@ -305,7 +351,9 @@ export async function createPhysics(terrain: Terrain) {
     const rollTorque = inertia.z * MathUtils.clamp(trimGain * (rollTargetRate - rollRate), -85, 85);
 
     const yawRate = up.dot(angularVelocity);
-    const carveYaw = -steer * driveBlend * MathUtils.lerp(0.95, 0.65, MathUtils.smoothstep(speed, 4, 40));
+    const lowSpeedCarve = 1.55 * (1 - MathUtils.smoothstep(speed, 3.5, 18));
+    const carveRate = MathUtils.lerp(0.95, 0.65, MathUtils.smoothstep(speed, 4, 40)) + lowSpeedCarve;
+    const carveYaw = -steer * driveBlend * carveRate;
     const headingError = Math.atan2(forward.z * velocity.x - forward.x * velocity.z,
       forward.x * velocity.x + forward.z * velocity.z);
     const approachTime = distanceToHover / (closingSpeed + 4);
@@ -330,7 +378,6 @@ export async function createPhysics(terrain: Terrain) {
     const paidMagnitude = paidThrust.length();
     paidDirection.copy(paidThrust).normalize();
     const liftNoise = 0.038 * liftFluctuation(liftTime * 2.3, 41.7) * (1 - 0.75 * flare);
-    let flightEnergy = 0;
     let meanLiftDemand = 0;
     let peakLiftDemand = 0;
     let headroom = maxJetAcceleration;
@@ -357,14 +404,17 @@ export async function createPhysics(terrain: Terrain) {
       impulse.copy(drive).addScaledVector(surfaceNormal, jet.support).add(paidThrust);
       const thrustDemand = jet.support + paidMagnitude;
       headroom = Math.min(headroom, Math.max(0, maxJetAcceleration - impulse.length()));
-      meanLiftDemand += thrustDemand / liftJets.length;
+      meanLiftDemand += (thrustDemand + carryThrust) / liftJets.length;
       peakLiftDemand = Math.max(peakLiftDemand, thrustDemand);
       baseTorque.add(lever.copy(jet.position).sub(center).cross(impulse).multiplyScalar(mass / liftJets.length));
     }
 
     const coasting = airborne && peakLiftDemand < 0.05 && drive.lengthSq() < 0.0025;
+    const neutralBoost = airborne && groundBlend === 0 && requestedLift === 0 && requestedBoost > 0
+      && airPitch === 0 && flare < 0.05;
     // Cancel the moment from applying support and drive away from the center of mass.
-    const pitchJet = (baseTorque.dot(right) - pitchTorque) / (mass * Math.abs(liftMounts[0][2]));
+    const trimPitchTorque = neutralBoost ? pitchTorque * carryThrust / (carryThrust + paidMagnitude) : pitchTorque;
+    const pitchJet = (baseTorque.dot(right) - trimPitchTorque) / (mass * Math.abs(liftMounts[0][2]));
     const rollJet = (baseTorque.dot(forward) - rollTorque) / (mass * Math.abs(liftMounts[0][0]));
     const yawJet = (yawTorque - baseTorque.dot(up)) / (mass * Math.abs(liftMounts[0][0]));
     const trimDemand = Math.abs(pitchJet) + Math.abs(rollJet);
@@ -415,7 +465,8 @@ export async function createPhysics(terrain: Terrain) {
 
       // Spend the available output on terrain support before paid lift.
       const supportCosine = jet.direction.dot(surfaceNormal);
-      const freeShare = jet.support / Math.max(jet.support + paidMagnitude, 0.01);
+      const freeDemand = jet.support + carryThrust;
+      const freeShare = freeDemand / Math.max(freeDemand + paidMagnitude, 0.01);
       const freeTrim = trim * freeShare;
       freeThrust.addScaledVector(forward, yawVector * freeShare);
       const freeProjection = freeThrust.dot(jet.direction);
@@ -425,12 +476,41 @@ export async function createPhysics(terrain: Terrain) {
       const paidCosine = jet.direction.dot(paidDirection);
       const poweredAlignment = MathUtils.smoothstep(paidCosine, 0, 0.55) / Math.max(paidCosine, 0.55);
       const poweredTrim = (trim - freeTrim) * paidDirection.dot(up);
-      jet.powered = Math.min(maxJetAcceleration - jet.free, Math.max(0, paidMagnitude + poweredTrim) * poweredAlignment);
+      const poweredYaw = yawVector * (1 - freeShare) * paidDirection.dot(forward);
+      jet.powered = Math.min(maxJetAcceleration - jet.free, Math.max(0, paidMagnitude + poweredTrim + poweredYaw) * poweredAlignment);
+    }
+
+    if (neutralBoost) {
+      // Balance the actual boost moment across the gimbals, even while they are slewing.
+      let noseUp = 0;
+      let noseDown = 0;
+      for (const jet of liftJets) {
+        jet.pitchLever = lever.copy(jet.position).sub(center).cross(jet.direction).dot(right);
+        const moment = jet.powered * jet.pitchLever;
+        noseUp += Math.max(0, moment);
+        noseDown += Math.max(0, -moment);
+      }
+      const target = Math.min(noseUp, noseDown);
+      if (Math.abs(noseUp - noseDown) > 1e-6) {
+        for (const jet of liftJets) {
+          if (jet.pitchLever > 0 && noseUp > noseDown) jet.powered *= target / noseUp;
+          else if (jet.pitchLever < 0 && noseDown > noseUp) jet.powered *= target / noseDown;
+        }
+      }
+    }
+
+    let flightEnergy = 0;
+    const boostShare = poweredDemand > 0 ? requestedBoost / poweredDemand : 0;
+    const airflowPerAcceleration = MathUtils.lerp(flightIdlePower / flightAcceleration,
+      boostIdlePower / boostAcceleration, boostShare);
+    const workToReserve = MathUtils.lerp(1 / flightEfficiency, 1 / boostEfficiency, boostShare);
+    for (const jet of liftJets) {
+      if (jet.powered === 0) continue;
       // The debit includes airflow and positive work along the achieved nozzle direction.
       const poweredSpeed = Math.max(0, jet.direction.dot(body.velocityAtPoint(jet.position)))
         + fixedStep * (jet.free + jet.powered) / 2;
-      flightEnergy += flightIdlePower * fixedStep / liftJets.length * jet.powered / flightAcceleration
-        + jet.powered * jetImpulseScale * poweredSpeed / flightEfficiency;
+      flightEnergy += airflowPerAcceleration * fixedStep / liftJets.length * jet.powered
+        + jet.powered * jetImpulseScale * poweredSpeed * workToReserve;
     }
 
     const paidFraction = flightEnergy > 0 ? Math.min(1, storedEnergy / flightEnergy) : 0;
@@ -467,11 +547,11 @@ export async function createPhysics(terrain: Terrain) {
     }
     pendingEnergy = Math.min(flightCapacity, pendingEnergy + Math.max(0, -brakingWork) * recoveryEfficiency);
 
-    const drag = 0.11 + brake * 0.33;
+    const drag = horizontalDrag + brake * 0.33;
     const crossflow = 0.31 * driveBlend * right.dot(velocity);
     body.applyImpulse({
       x: (-velocity.x * drag - right.x * crossflow) * mass * fixedStep,
-      y: -velocity.y * 0.08 * mass * fixedStep,
+      y: -velocity.y * verticalDrag * mass * fixedStep,
       z: (-velocity.z * drag - right.z * crossflow) * mass * fixedStep,
     }, true);
     world.step();
@@ -487,9 +567,18 @@ export async function createPhysics(terrain: Terrain) {
   function read() {
     const position = body.translation();
     const velocity = body.linvel();
+    const orientation = body.rotation();
+    const forecast = airborne ? predictLanding(position, velocity) : undefined;
+    sampleSurfaceNormal(forecast?.x ?? position.x, forecast?.z ?? position.z, guideNormal);
+    guideRotation.set(orientation.x, orientation.y, orientation.z, orientation.w);
+    guideUp.copy(worldUp).applyQuaternion(guideRotation);
+    guideForward.set(0, 0, -1).applyQuaternion(guideRotation);
+    guideRight.copy(boardRight).applyQuaternion(guideRotation);
+    const guideAlignment = guideUp.dot(guideNormal);
+    const guideQuality = MathUtils.smoothstep(guideAlignment, 0, 1);
     return {
       position,
-      rotation: body.rotation(),
+      rotation: orientation,
       distance,
       horizontalVelocity: { x: velocity.x, z: velocity.z },
       speed: Math.hypot(velocity.x, velocity.z),
@@ -506,11 +595,12 @@ export async function createPhysics(terrain: Terrain) {
       slopeAngle,
       landing: {
         airborne,
-        angle: landingAngle,
-        quality: landingQuality,
-        pitchAdjustment,
-        rollAdjustment,
-        pendingEnergy: Math.min(flightCapacity - storedEnergy, pendingEnergy * landingQuality),
+        forecast,
+        angle: MathUtils.radToDeg(guideUp.angleTo(guideNormal)),
+        quality: guideQuality,
+        pitchAdjustment: MathUtils.radToDeg(Math.atan2(-guideForward.dot(guideNormal), guideAlignment)),
+        rollAdjustment: MathUtils.radToDeg(Math.atan2(guideRight.dot(guideNormal), guideAlignment)),
+        pendingEnergy: Math.min(flightCapacity - storedEnergy, pendingEnergy * guideQuality),
       },
     };
   }

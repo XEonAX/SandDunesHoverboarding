@@ -19,7 +19,7 @@ Open the URL printed by Vite. Run `npm run build` to type-check and bundle into 
 - **Tuning slopes** starts on a flat deck facing straight 10°, 20°, and 35° descents, with flat sections between them, a long runout, and a 15° climb. The grid marks 4 m intervals, and the HUD shows the local slope angle.
 
 Use the **Map** selector to start a fresh run on either course. The tuning map is also available at `?map=slopes`. Press **R** to return to the selected map's start after a crash or anytime during a ride.
-The HUD shows horizontal and vertical speed, current height above ground, and the highest and lowest points of the run.
+The HUD shows horizontal and vertical speed, current height above ground, and the highest and lowest points of the run. In the air, the landing guide compares the deck with the slope at the projected touchdown. The projection uses current velocity, gravity, drag, and held forward drive. It updates as you fly.
 
 ## Controls
 
@@ -36,12 +36,12 @@ The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Lift** or
 
 ## How the board rides
 
-- Four side-mounted lift jets swivel vertically, fore and aft, and outboard for suspension, drive, braking, and powered flight. Their nozzles and exhaust follow the simulated thrust, with an inward stop to clear the deck. Forward and reverse have the same drive power. Drive is strongest with the deck nearly parallel to the slope. Releasing the keys leaves momentum and gravity in charge.
-- Holding W over a crest carries forward thrust into takeoff for up to 0.55 seconds. Hold Shift to boost that carried drive while it lines up with travel. In flight, release and press W/S again to pitch for front or back flips. Hold A/D for barrel rolls. Releasing the keys damps rotation. Landing trim aligns the board during approach. On the ground, releasing a turn slows yaw without steering the board back. The chase camera follows horizontal travel.
+- Four side-mounted lift jets swivel vertically, fore and aft, and outboard for suspension, drive, braking, and powered flight. Their nozzles and exhaust follow the simulated thrust, with an inward stop to clear the deck. Forward and reverse have the same drive power. Drive is strongest with the deck nearly parallel to the slope. A/D carves more tightly at low speed. Releasing the keys leaves momentum and gravity in charge.
+- Holding W over a crest keeps forward thrust on until you release it. Hold Shift to boost that carried drive while it lines up with travel. The upward part of ordinary drive is capped below gravity, so sustained powered lift still uses the reserve. In flight, release and press W/S again to pitch for front or back flips. Hold A/D for barrel rolls. Releasing the keys damps rotation. Landing trim aligns the board during approach. On the ground, releasing a turn slows yaw without steering the board back. The chase camera follows horizontal travel.
 - Each gimbal aims along the combined demand for support, propulsion, and attitude. While coasting, diagonal pairs fire equal, opposite pulses for pitch, roll, and yaw once both nozzles are aligned. The pulses rotate the board without changing its linear momentum.
 - Powered lift pushes along the board's up axis. Pitch or bank to direct that thrust. Space spends reserve on airflow and positive work, even at low speed. Releasing Space ramps the power down. With an empty reserve the board coasts under gravity.
-- Boost draws from the same reserve as Space. Shift reinforces thrust in the direction of travel when the combined drive, brake, and lift input points that way. If the input opposes travel, the boost acts as stronger braking. A sideways input or Shift alone spends no charge.
-- The striped meter previews energy recovered from the braking work of the landing flare. Touching down with the deck parallel to the slope banks the most energy, up to 18 kJ. Powered lift draws from the reserve and cannot charge it. Landing recovery returns a fraction of the braking work.
+- Boost draws from the same reserve as Space. Shift reinforces thrust in the direction of travel when the combined drive, brake, and lift input points that way. If the input opposes travel, the boost acts as stronger braking. Boost has lower airflow and conversion losses than lift. A sideways input or Shift alone spends no charge.
+- The striped meter previews energy recovered from the braking work of the landing flare. Touching down with the deck parallel to the slope banks the most energy, up to the reserve capacity shown in the HUD. Powered lift draws from the reserve and cannot charge it. Landing recovery returns a fraction of the braking work.
 - The rider leans into acceleration and turns, braces when braking, and tucks during powered lift. These poses follow the board's physical motion.
 
 ## Editing the rider and board

@@ -22,6 +22,7 @@ const slopeLabel = document.querySelector<HTMLElement>('#slope')!;
 const mapSelect = document.querySelector<HTMLSelectElement>('#map')!;
 const landingGuide = document.querySelector<HTMLElement>('#landing')!;
 const landingDetails = document.querySelector<HTMLElement>('#landing-details')!;
+const landingProjection = document.querySelector<HTMLElement>('#landing-projection')!;
 const landingAngleLabel = document.querySelector<HTMLElement>('#landing-angle')!;
 const landingQualityLabel = document.querySelector<HTMLElement>('#landing-quality')!;
 const landingMeter = document.querySelector<HTMLMeterElement>('#landing-meter')!;
@@ -259,6 +260,10 @@ async function start() {
     landingGuide.classList.toggle('in-flight', landing.airborne);
     landingDetails.hidden = !landing.airborne;
     if (landing.airborne) {
+      const forecast = landing.forecast;
+      const projection = forecast ? `Projected touchdown · ${Math.round(Math.hypot(
+        forecast.x - currentRide.position.x, forecast.z - currentRide.position.z,
+      ))} m ahead` : 'Slope below';
       const angle = `${Math.round(landing.angle)}° off slope`;
       const quality = `${Math.round(landing.quality * 100)}% recovery`;
       const pitch = Math.round(landing.pitchAdjustment);
@@ -267,6 +272,7 @@ async function start() {
         Math.abs(pitch) >= 3 ? `Nose ${pitch > 0 ? 'up' : 'down'} ${Math.abs(pitch)}°` : '',
         Math.abs(roll) >= 3 ? `Roll ${roll > 0 ? 'right' : 'left'} ${Math.abs(roll)}°` : '',
       ].filter(Boolean).join(' · ');
+      if (landingProjection.textContent !== projection) landingProjection.textContent = projection;
       if (landingAngleLabel.textContent !== angle) landingAngleLabel.textContent = angle;
       if (landingQualityLabel.textContent !== quality) landingQualityLabel.textContent = quality;
       if (landingMeter.value !== landing.quality) landingMeter.value = landing.quality;

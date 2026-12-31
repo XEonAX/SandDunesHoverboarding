@@ -177,6 +177,7 @@ kbd {
 .landing.in-flight { display: block; }
 .landing-readout { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .landing p { margin: 6px 0 0; }
+.landing .landing-projection { margin: 0 0 8px; color: var(--muted); }
 .landing-trim { color: var(--muted); }
 .landing meter { display: block; width: 100%; height: 8px; margin-top: 8px; }
 .landing meter::-webkit-meter-bar { border: 0; background: #fff4e221; }
