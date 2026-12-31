@@ -2,40 +2,79 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { RideState } from './physics';
 import { makeSky, valueNoise } from './atmosphere';
-import { liftMounts, sideMounts } from './board';
+import { liftMounts } from './board';
 import { createRiderAnimation } from './rider';
 import type { Terrain, TerrainTile } from './terrain';
 import { createWake } from './wake';
 
 const sunDirection = new THREE.Vector3(-0.45, 0.19, -0.87).normalize();
-const graphite = new THREE.MeshStandardMaterial({ color: 0x192634, roughness: 0.67, metalness: 0.18 });
-const armor = new THREE.MeshStandardMaterial({ color: 0xf2974e, roughness: 0.33, metalness: 0.30 });
-const energy = new THREE.MeshBasicMaterial({ color: 0x64f5ef });
-const exhaustGeometry = new THREE.CylinderGeometry(0.035, 0.88, 1, 16, 1, true);
-const engineAxis = new THREE.Vector3(0, 1, 0);
+const turbineRadiusScale = 2 / 3;
+const exhaustGeometry = new THREE.CylinderGeometry(0.035 * turbineRadiusScale, 0.19 * turbineRadiusScale, 1, 20, 1, true);
+const mouthOffset = 0.235;
+const ink = 0x142136, alloy = 0x728395, enamel = 0xfff1cb, ember = 0xf3471c, gold = 0xffaa22;
+const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.37, metalness: 0.26 });
+const arc = new THREE.MeshBasicMaterial({ color: 0x64f5ef });
+
+// Each point gives the radius, axial position and finish of the band leading to it.
+// Use flat faces and a single draw call per shell, shared across all four mounts.
+function turnedPart(profile: [number, number, number][], radiusScale = 1) {
+  const points = profile.map(([radius, y]) => new THREE.Vector2(radius * radiusScale, y));
+  const geometry = new THREE.LatheGeometry(points, 20).toNonIndexed();
+  const colors = new Float32Array(geometry.attributes.position.count * 3);
+  const color = new THREE.Color();
+  for (let face = 0; face < colors.length / 18; face++) {
+    color.setHex(profile[1 + face % (profile.length - 1)][2]);
+    for (let i = 0; i < 6; i++) color.toArray(colors, face * 18 + i * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// The bearing slips over the end of the model's trunnion. Distances are relative to the pivot.
+const bearingGeometry = turnedPart([
+  [0, -0.31, ink], [0.049, -0.31, ink], [0.056, -0.29, alloy], [0.056, -0.24, gold],
+  [0.062, -0.22, ink], [0.062, -0.12, alloy], [0, -0.12, ink],
+]);
+const turbineGeometry = turnedPart([
+  // Recessed intake, spinner and armoured shoulder.
+  [0, -0.207, ink], [0.052, -0.19, gold], [0.075, -0.157, alloy], [0.143, -0.157, ink],
+  [0.16, -0.203, alloy], [0.185, -0.203, enamel], [0.233, -0.163, enamel],
+  [0.269, -0.09, ember], [0.269, -0.03, ember], [0.249, -0.01, gold],
+  [0.249, 0.047, ink], [0.218, 0.086, alloy], [0.182, 0.098, ink],
+  // Heat shield, flared lip and inner throat.
+  [0.182, 0.133, ink], [0.225, 0.161, alloy], [0.238, 0.213, ink],
+  [0.228, mouthOffset, gold], [0.198, mouthOffset, alloy], [0.138, 0.147, ink],
+  [0, 0.147, ink],
+], turbineRadiusScale);
+const lightGeometry = new THREE.TorusGeometry(0.197 * turbineRadiusScale, 0.011 * turbineRadiusScale, 6, 20);
+const intakeGeometry = new THREE.TorusGeometry(0.131 * turbineRadiusScale, 0.01 * turbineRadiusScale, 6, 20);
 
 function makeEngine(
-  rig: THREE.Group, position: readonly [number, number, number],
-  exhaustDirection: THREE.Vector3, radius: number, color: number, length: number, clock: { value: number },
+  rig: THREE.Group, position: readonly [number, number, number], clock: { value: number },
 ) {
-  const engine = new THREE.Group();
-  engine.position.set(...position);
-  engine.quaternion.setFromUnitVectors(engineAxis, exhaustDirection);
-  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.76, 0.14, 16), graphite);
-  engine.add(nozzle);
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.08, radius * 1.04, 0.044, 16), armor);
-  collar.position.y = 0.025;
-  engine.add(collar);
+  const bearing = new THREE.Mesh(bearingGeometry, metal);
+  bearing.position.set(...position);
+  bearing.rotation.z = -Math.sign(position[0]) * Math.PI / 2;
+  bearing.castShadow = true;
+  rig.add(bearing);
 
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.85, 0.018, 6, 16), energy);
+  const engine = new THREE.Mesh(turbineGeometry, metal);
+  engine.position.set(...position);
+  engine.castShadow = true;
+  engine.receiveShadow = true;
+  const rim = new THREE.Mesh(lightGeometry, arc);
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.07;
-  engine.add(rim);
+  rim.position.y = mouthOffset;
+  const intake = new THREE.Mesh(intakeGeometry, arc);
+  intake.rotation.x = Math.PI / 2;
+  intake.position.y = -0.168;
+  engine.add(rim, intake);
 
   const material = new THREE.ShaderMaterial({
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     uniforms: {
-      tint: { value: new THREE.Color(color) },
+      tint: { value: new THREE.Color(0x62fcf3) },
       opacity: { value: 0 },
       time: clock,
     },
@@ -65,16 +104,15 @@ function makeEngine(
   engine.add(exhaust);
   rig.add(engine);
 
-  return (power: number, powered = false) => {
-    const strength = Math.abs(power);
-    const reversed = power < 0;
-    exhaust.visible = strength > 0.001;
-    const plumeLength = length * Math.sqrt(strength) * (powered ? 1.4 : 1);
-    exhaust.scale.set(radius, plumeLength, radius);
-    exhaust.rotation.z = reversed ? Math.PI : 0;
-    exhaust.position.y = (0.075 + plumeLength / 2) * (reversed ? -1 : 1);
-    material.uniforms.tint.value.setHex(powered ? 0x50eefa : color);
-    material.uniforms.opacity.value = (0.28 + strength * 0.45) * THREE.MathUtils.smoothstep(strength, 0, 0.12);
+  return (power: number, powered: boolean, aim: THREE.Vector3) => {
+    // Rotate around the trunnion, then cant the bell out from the deck.
+    engine.rotation.set(Math.atan2(aim.z, aim.y), 0, -Math.asin(THREE.MathUtils.clamp(aim.x, -1, 1)));
+    exhaust.visible = power > 0.001;
+    const plumeLength = 1.05 * power ** 0.42 * (powered ? 1.4 : 1);
+    exhaust.scale.y = plumeLength;
+    exhaust.position.y = mouthOffset - 0.015 + plumeLength / 2;
+    material.uniforms.tint.value.setHex(powered ? 0x50eefa : 0x62fcf3);
+    material.uniforms.opacity.value = (0.38 + power * 0.35) * THREE.MathUtils.smoothstep(power, 0.001, 0.04);
   };
 }
 
@@ -94,20 +132,15 @@ function makeRig(model: THREE.Group, clock: { value: number }) {
   const deck = new THREE.Group();
   rig.add(deck);
   deck.add(model);
-  const liftEngines = liftMounts.map((mount) => makeEngine(
-    deck, mount, new THREE.Vector3(0, -1, 0), 0.13, 0x62fcf3, 1.05, clock,
-  ));
-  const sideEngines = sideMounts.map(({ position, thrustDirection }) => makeEngine(
-    deck, position, new THREE.Vector3(-thrustDirection, 0, 0), 0.085, 0xb0e5ff, 0.68, clock,
-  ));
+  const liftEngines = liftMounts.map((mount) => makeEngine(deck, mount, clock));
 
-  return { rig, deck, animateRider: createRiderAnimation(rider), liftEngines, sideEngines };
+  return { rig, deck, animateRider: createRiderAnimation(rider), liftEngines };
 }
 
 export async function createScene(viewport: HTMLElement, terrain: Terrain) {
   const { scene: model } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/hoverboard.glb`);
   const visualClock = { value: 0 };
-  const { rig, deck, animateRider, liftEngines, sideEngines } = makeRig(model, visualClock);
+  const { rig, deck, animateRider, liftEngines } = makeRig(model, visualClock);
   const { groundHeight, map } = terrain;
   const tuning = map.id === 'slopes';
   const haze = new THREE.Color(tuning ? 0x98b3c5 : 0xf0ad86);
@@ -255,6 +288,8 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
   }
 
   const deckRotation = new THREE.Quaternion();
+  const inverseDeckTilt = new THREE.Quaternion();
+  const nozzleAim = new THREE.Vector3();
 
   function render(ride: RideState, dt: number) {
     visualClock.value += dt;
@@ -275,11 +310,16 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     const forwardZ = -Math.cos(cameraHeading);
     const speedBlend = Math.min(speed / 39, 1);
 
-    liftEngines.forEach((engine, index) => engine(ride.liftPower[index], ride.flightLevel > 0));
-    sideEngines.forEach((engine, index) => engine(ride.sidePower[index]));
-    const meanLift = ride.liftPower.reduce((sum, power) => sum + power, 0) / ride.liftPower.length;
+    inverseDeckTilt.copy(deck.quaternion).invert();
+    liftEngines.forEach((engine, index) => {
+      const { x, y, z, power } = ride.liftJets[index];
+      // The plumes point opposite the solved force, even with the cosmetic deck lean.
+      nozzleAim.set(-x, -y, -z).normalize().applyQuaternion(inverseDeckTilt);
+      engine(power, ride.flightLevel > 0 || ride.boostLevel > 0, nozzleAim);
+    });
+    const meanLift = ride.liftJets.reduce((sum, jet) => sum + jet.power, 0) / ride.liftJets.length;
     hoverWash.value.set(x, z, (1 - THREE.MathUtils.smoothstep(ride.clearance, 0.9, 3.2)) * meanLift * 0.8);
-    wake.update(ride, deckRotation.multiplyQuaternions(rig.quaternion, deck.quaternion), meanLift, dt);
+    wake.update(ride, rig.quaternion, deckRotation.multiplyQuaternions(rig.quaternion, deck.quaternion), meanLift, dt);
 
     const cameraDistance = 9.2 + speedBlend * 2.8;
     const camX = x - forwardX * cameraDistance;
@@ -293,7 +333,8 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     const lookY = y + Math.min(3.5, Math.max(-3.8, (map.height(lookX, lookZ) - y) * 0.37));
     focus.set(lookX, THREE.MathUtils.lerp(focus.y, lookY, snap ? 1 : 1 - Math.exp(-11 * dt)), lookZ);
     camera.lookAt(focus);
-    const accelerationFov = 13 * ride.flightLevel * THREE.MathUtils.smoothstep(acceleration, 0, 13);
+    const accelerationFov = Math.max(13 * ride.flightLevel, 18 * ride.boostLevel)
+      * THREE.MathUtils.smoothstep(acceleration, 0, 13);
     const targetFov = 59 + speedBlend * 9 + accelerationFov;
     const fovResponse = targetFov > camera.fov ? 12 : 5;
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, snap ? 1 : 1 - Math.exp(-fovResponse * dt));

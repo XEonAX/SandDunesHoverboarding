@@ -1,5 +1,6 @@
 import './style.css';
-import { Quaternion } from 'three';
+import { Quaternion, Vector3 } from 'three';
+import { clearHull, liftMounts } from './board';
 import { selectMap } from './maps';
 import { flightCapacity, createPhysics, fixedStep } from './physics';
 import { createScene } from './scene';
@@ -79,11 +80,11 @@ async function start() {
 
   const rideKeys = new Set([
     'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
-    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space',
-    'ShiftLeft', 'ShiftRight',
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'ShiftLeft', 'ShiftRight',
   ]);
   const fromRotation = new Quaternion();
   const toRotation = new Quaternion();
+  const gimbalAxis = new Vector3();
   const keyboard = new Set<string>();
   const pointers = new Map<number, string>();
   let accumulator = 0;
@@ -150,14 +151,15 @@ async function start() {
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
     const steer = Number(right) - Number(left);
+    const yaw = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'));
     const lean = Number(keys.has('ArrowUp') || keys.has('KeyW'))
       - Number(keys.has('ArrowDown') || keys.has('KeyS'));
     const lift = keys.has('Space');
-    const trick = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const boost = keys.has('ShiftLeft') || keys.has('ShiftRight');
 
     while (accumulator >= fixedStep) {
       previousRide = currentRide;
-      physics.step({ lean, steer, lift, trick });
+      physics.step({ lean, steer, yaw, lift, boost });
       currentRide = physics.read();
       const height = Math.max(0, currentRide.clearance);
       lowestHeight = Math.min(lowestHeight, height);
@@ -190,12 +192,21 @@ async function start() {
       acceleration: lerp(previousRide.acceleration, currentRide.acceleration),
       forwardAcceleration: lerp(previousRide.forwardAcceleration, currentRide.forwardAcceleration),
       flightLevel: lerp(previousRide.flightLevel, currentRide.flightLevel),
+      boostLevel: lerp(previousRide.boostLevel, currentRide.boostLevel),
       controls: {
         steer: lerp(previousRide.controls.steer, currentRide.controls.steer),
         brake: lerp(previousRide.controls.brake, currentRide.controls.brake),
       },
       clearance,
-      liftPower: currentRide.liftPower.map((power, index) => lerp(previousRide.liftPower[index], power)),
+      liftJets: currentRide.liftJets.map((jet, index) => {
+        const previous = previousRide.liftJets[index];
+        gimbalAxis.set(lerp(previous.x, jet.x), lerp(previous.y, jet.y), lerp(previous.z, jet.z)).normalize();
+        clearHull(gimbalAxis, Math.sign(liftMounts[index][0]));
+        return {
+          x: gimbalAxis.x, y: gimbalAxis.y, z: gimbalAxis.z,
+          power: lerp(previous.power, jet.power),
+        };
+      }),
     }, dt);
 
     const speed = Math.round(currentRide.speed * 3.6).toString();
@@ -215,22 +226,21 @@ async function start() {
     if (heightRangeLabel.textContent !== heightRange) heightRangeLabel.textContent = heightRange;
     const efficiency = `${Math.round(currentRide.efficiency * 100)}% thrust`;
     const landing = currentRide.landing;
-    const leanHint = landing.airborne ? 'Pitch' : 'Drive / brake';
+    const leanHint = landing.airborne ? 'Pitch' : 'Drive / brake / reverse';
     const steerHint = landing.airborne ? 'Bank' : 'Carve';
     if (leanGuide.textContent !== leanHint) leanGuide.textContent = leanHint;
     if (steerGuide.textContent !== steerHint) steerGuide.textContent = steerHint;
     const stored = currentRide.flightEnergy;
     const pending = landing.pendingEnergy;
     const totalKj = ((stored + pending) / 1000).toFixed(1);
-    const energy = `Lift reserve · ${formatCharge(stored + pending)} / ${capacityLabel}`;
+    const energy = `Reserve · ${formatCharge(stored + pending)} / ${capacityLabel}`;
     const storedFill = `${(stored / flightCapacity * 100).toFixed(2)}%`;
     const pendingFill = `${(pending / flightCapacity * 100).toFixed(2)}%`;
     const pendingAmount = pending < 1000 ? `${Math.round(pending)} J` : formatCharge(pending);
     const pendingText = `${pendingAmount} pending`;
     const valueText = `${formatCharge(stored)} stored${pending > 0 ? `, ${pendingText}` : ''}`;
-    const flightStatus = currentRide.trickAxis === 'pitch' ? 'Flip'
-      : currentRide.trickAxis === 'roll' ? 'Barrel roll'
-        : currentRide.flightLevel > 0 ? `Lift · ${Math.round(currentRide.flightLevel * 100)}%` : '';
+    const flightStatus = currentRide.boostLevel > 0 ? `Boost · ${Math.round(currentRide.boostLevel * 100)}%`
+      : currentRide.flightLevel > 0 ? `Lift · ${Math.round(currentRide.flightLevel * 100)}%` : '';
     if (efficiencyLabel.textContent !== efficiency) efficiencyLabel.textContent = efficiency;
     if (showSlope) {
       const slope = `${Math.round(currentRide.slopeAngle)}° slope`;

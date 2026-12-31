@@ -1,5 +1,5 @@
 """Build the Kestrel. Run blender -b --factory-startup -P assets/hoverboard.py.
-Coordinates are in game metres (Y up, -Z forward). The nine jets live in scene.ts.
+Coordinates are in game metres (Y up, -Z forward). The four moving jets and trim ports live in scene.ts.
 """
 from pathlib import Path
 from math import cos, sin, tau, copysign
@@ -89,20 +89,26 @@ hull(ink,[(-1.50,.09,.06,.018),(-1.34,.023,.31,.068),(-1.04,-.03,.42,.096),
 hull(bone,[(-1.535,.131,.055,.015),(-1.38,.096,.305,.046),(-1.10,.052,.435,.050),
            (-.72,.047,.442,.052),(-.23,.045,.37,.052),(.29,.045,.37,.052),
            (.81,.045,.439,.052),(1.17,.057,.425,.055),(1.415,.069,.245,.034)])
-hull(slate,[(-1.18,-.106,.13,.035),(-.8,-.14,.265,.087),(.54,-.16,.263,.114),
-            (1.04,-.23,.237,.149),(1.27,-.275,.204,.153)])
-band(ink,(0,-.29,.82),(0,-.29,1.32),.23,1,.187)
+# Keep the keel inside the sweep of the four lift bells.
+hull(slate,[(-1.18,-.106,.13,.035),(-.8,-.14,.224,.087),(.54,-.16,.25,.104),
+            (.91,-.153,.211,.098),(1.04,-.14,.19,.088),(1.27,-.078,.149,.066)])
+for i in range(3):
+    panel(ink,(0,-.074+i*.036,1.274),(.224,.023,.044),edge=.008)
 for s in [-1,1]:
     panel(ember,(s*.368,-.039,.014),(.088,.125,1.65))
     panel(ice,(s*.411,-.044,.014),(.014,.025,1.47))
     for end in [-1,1]:
         z = end*.99
-        panel(slate,(s*.39,-.104,z),(.229,.17,.467),edge=.047)
-        panel(ember,(s*.39,.012,z),(.204,.148,.524),edge=.045)
-        panel(sun,(s*.39,.086,z),(.128,.028,.342))
+        panel(slate,(s*.428,-.074,z),(.258,.13,.485),edge=.036)
+        panel(ember,(s*.428,.023,z),(.249,.132,.524),edge=.045)
+        panel(sun,(s*.428,.09,z),(.15,.028,.342))
         for i in [-1,0,1]:
-            panel(ink,(s*.39,.105,z+i*.078),(.096,.015,.034))
-        panel(alloy,(s*.349,-.208,end*1.04),(.173,.165,.15),edge=.032)
+            panel(ink,(s*.428,.109,z+i*.078),(.108,.015,.034))
+        # Lateral trunnion for the swivel hub centred at x = ±.74.
+        a,b = (s*.505,-.105,z),(s*.675,-.105,z)
+        tube(alloy,a,b,[(0,.088),(.28,.088),(.43,.047),(.62,.035),(1,.035)],p=1)
+        band(ink,a,b,.32,.46,.061)
+        band(sun,a,b,.47,.55,.044)
     # Raised tail fins and luminous trailing edges.
     shell(ember,[((s*x,y,z),w,h) for x,y,z,w,h in [
         (.27,.09,.77,.038,.018),(.262,.119,1.08,.067,.052),

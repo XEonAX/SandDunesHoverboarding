@@ -36,7 +36,7 @@
           <span id="height-range"></span>
           <span id="slope" hidden>0° slope</span>
           <span id="energy" class="energy"></span>
-          <div id="flight-meter" class="flight-meter" role="meter" aria-label="Lift reserve" aria-valuemin="0" aria-valuenow="0">
+          <div id="flight-meter" class="flight-meter" role="meter" aria-label="Thruster energy reserve" aria-valuemin="0" aria-valuenow="0">
             <span class="flight-banked" aria-hidden="true"></span>
             <span class="flight-pending" aria-hidden="true"></span>
           </div>
@@ -58,10 +58,11 @@
 
       <footer class="controls" aria-label="Controls">
         <div class="keyboard-controls">
-          <div><kbd>W</kbd> <kbd>S</kbd> <span id="lean-guide">Drive / brake</span></div>
+          <div><kbd>W</kbd> <kbd>S</kbd> <span id="lean-guide">Drive / brake / reverse</span></div>
           <div><kbd>A</kbd> <kbd>D</kbd> <span id="steer-guide">Carve</span></div>
+          <div><kbd>Q</kbd> <kbd>E</kbd> <span>Yaw</span></div>
           <div><kbd>Space</kbd> <span>Powered lift</span></div>
-          <div><kbd>Shift</kbd> + <kbd>WASD</kbd> <span>Air tricks</span></div>
+          <div><kbd>Shift</kbd> <span>Boost thrust</span></div>
           <div><kbd>R</kbd> <span>Reset</span></div>
         </div>
         <div class="touch-controls">
@@ -74,8 +75,8 @@
             <button type="button" data-key="ArrowDown" aria-label="Lean back">↓</button>
           </div>
           <div class="touch-group">
-            <button type="button" data-key="ShiftLeft">Trick</button>
             <button type="button" data-key="Space" class="throttle">Lift</button>
+            <button type="button" data-key="ShiftLeft">Boost</button>
           </div>
         </div>
       </footer>

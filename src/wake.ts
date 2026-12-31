@@ -70,7 +70,7 @@ export function createWake(scene: THREE.Scene, terrain: Terrain) {
   let exhaustBudget = 0;
   let nextGrain = 0;
 
-  function spawn(ride: RideState, rotation: THREE.Quaternion, spark: boolean) {
+  function spawn(ride: RideState, rotation: THREE.Quaternion, deckRotation: THREE.Quaternion, spark: boolean) {
     const grain = grains[nextGrain];
     nextGrain = (nextGrain + 1) % particleLimit;
     grain.spark = spark;
@@ -79,8 +79,11 @@ export function createWake(scene: THREE.Scene, terrain: Terrain) {
     const spreadX = Math.random() - 0.5;
     const spreadZ = Math.random() - 0.5;
     if (spark) {
-      const [mx, my, mz] = liftMounts[nextGrain % liftMounts.length];
-      nozzle.set(mx, my, mz).applyQuaternion(rotation).add(ride.position);
+      const index = nextGrain % liftMounts.length;
+      const [mx, my, mz] = liftMounts[index];
+      const { x, y, z } = ride.liftJets[index];
+      nozzle.set(mx, my, mz).applyQuaternion(deckRotation).add(ride.position);
+      exhaust.set(-x, -y, -z).normalize().applyQuaternion(rotation);
       grain.position.copy(nozzle).addScaledVector(exhaust, 0.32 + Math.random() * 0.4);
       grain.position.x += spreadX * 0.24;
       grain.position.y += spreadZ * 0.22;
@@ -98,18 +101,17 @@ export function createWake(scene: THREE.Scene, terrain: Terrain) {
     }
   }
 
-  function update(ride: RideState, rotation: THREE.Quaternion, meanLift: number, dt: number) {
+  function update(ride: RideState, rotation: THREE.Quaternion, deckRotation: THREE.Quaternion, meanLift: number, dt: number) {
     back.set(-ride.horizontalVelocity.x, 0, -ride.horizontalVelocity.z).normalize();
-    exhaust.set(0, -1, 0).applyQuaternion(rotation);
     const nearGround = 1 - THREE.MathUtils.smoothstep(ride.clearance, 1.2, 3.25);
     dustBudget += dt * nearGround * Math.min(34, 3 + ride.speed * 0.68 + meanLift * 21);
-    exhaustBudget += dt * ride.flightLevel * 66;
+    exhaustBudget += dt * Math.max(ride.flightLevel, ride.boostLevel) * 66;
     while (dustBudget >= 1) {
-      spawn(ride, rotation, false);
+      spawn(ride, rotation, deckRotation, false);
       dustBudget--;
     }
     while (exhaustBudget >= 1) {
-      spawn(ride, rotation, true);
+      spawn(ride, rotation, deckRotation, true);
       exhaustBudget--;
     }
 

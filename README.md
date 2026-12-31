@@ -1,6 +1,6 @@
 # Undulation
 
-A browser-based 3D hoverboard game with four lift jets for drive and flight and four side thrusters for turning. Both maps stream terrain around the rider.
+A browser-based 3D hoverboard game with four gimballed jets for drive, steering, and flight. Both maps stream terrain around the rider.
 
 ## Run locally
 
@@ -25,21 +25,22 @@ The HUD shows horizontal and vertical speed, current height above ground, and th
 
 | Input | Near the ground | In the air |
 | --- | --- | --- |
-| W / S | Lean forward to drive or lean back to brake | Pitch nose down or up |
+| W / S | Drive forward or brake and reverse | Pitch nose down or up |
 | A / D | Carve left or right | Bank left or right |
+| Q / E | Yaw left or right | Yaw left or right |
 | Space | Launch using stored lift charge | Hold for powered lift, release to coast |
-| Shift + W / S | Ready a flip for takeoff | Forward or backward flip |
-| Shift + A / D | Ready a roll for takeoff | Left or right barrel roll |
+| Shift + drive, brake, or lift | Boost aligned thrust or brake harder | Boost lift or forward drive carried off a crest when aligned with travel |
 | R | Reset to spawn | Reset to spawn |
 
-The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Trick** or **Lift** with another finger. Ride downhill to build your first charge. A trick starts once there is enough predicted airtime. It completes after you release the keys. An opposite trick input cancels it.
+The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Lift** or **Boost** with another finger. Ride downhill to build your first charge.
 
 ## How the board rides
 
-- Lean vectors the lift jets along the terrain. Drive is strongest with the deck nearly parallel to the slope. Releasing the keys leaves momentum and gravity in charge.
-- In flight, hold W/S to pitch continuously or A/D to keep rolling. If you take off holding W or S, release and press it again or press the opposite key to pitch. Releasing the keys damps rotation. Near the surface, the suspension and landing trim take over. The trick controller drives the same jets through a full turn and brakes the rotation. The chase camera follows horizontal travel.
-- On approach, the side jets turn the nose toward horizontal travel so the board can touch down pointing the way it is moving.
+- Four side-mounted lift jets swivel vertically, fore and aft, and outboard for suspension, drive, braking, and powered flight. Their nozzles and exhaust follow the simulated thrust, with an inward stop to clear the deck. Forward and reverse have the same drive power. Drive is strongest with the deck nearly parallel to the slope. Releasing the keys leaves momentum and gravity in charge.
+- Holding W over a crest carries forward thrust into takeoff for up to 0.55 seconds. Hold Shift to boost that carried drive while it lines up with travel. In flight, release and press W/S again to pitch for front or back flips. Hold A/D for barrel rolls. Releasing the keys damps rotation. Landing trim aligns the board during approach. On the ground, releasing a turn slows yaw without steering the board back. The chase camera follows horizontal travel.
+- Each gimbal aims along the combined demand for support, propulsion, and attitude. While coasting, diagonal pairs fire equal, opposite pulses for pitch, roll, and yaw once both nozzles are aligned. The pulses rotate the board without changing its linear momentum.
 - Powered lift pushes along the board's up axis. Pitch or bank to direct that thrust. Space spends reserve on airflow and positive work, even at low speed. Releasing Space ramps the power down. With an empty reserve the board coasts under gravity.
+- Boost draws from the same reserve as Space. Shift reinforces thrust in the direction of travel when the combined drive, brake, and lift input points that way. If the input opposes travel, the boost acts as stronger braking. A sideways input or Shift alone spends no charge.
 - The striped meter previews energy recovered from the braking work of the landing flare. Touching down with the deck parallel to the slope banks the most energy, up to 18 kJ. Powered lift draws from the reserve and cannot charge it. Landing recovery returns a fraction of the braking work.
 - The rider leans into acceleration and turns, braces when braking, and tucks during powered lift. These poses follow the board's physical motion.
 

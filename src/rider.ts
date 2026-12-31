@@ -185,7 +185,7 @@ export function createRiderAnimation(rider: Object3D) {
       MathUtils.smoothstep(-ride.acceleration, 1, 15),
     );
     const turn = steer * MathUtils.lerp(0.45, 1, MathUtils.smoothstep(ride.speed, 1, 20));
-    const sprint = MathUtils.smoothstep(ride.flightLevel, 0, 0.40);
+    const sprint = MathUtils.smoothstep(Math.max(ride.flightLevel, ride.boostLevel * (1 - brake)), 0, 0.40);
     const lateralWeight = 1 - 0.60 * sprint;
     const targets = [
       accelerate * (1 - sprint), brace * (1 - sprint),
