@@ -1,35 +1,65 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { RideState } from './physics';
+import { makeSky, valueNoise } from './atmosphere';
 import { driveMount, liftMounts, sideMounts } from './board';
-import { duneHeight, groundHeight, type TerrainTile } from './terrain';
+import { createRiderAnimation } from './rider';
+import type { Terrain, TerrainTile } from './terrain';
+import { createWake } from './wake';
 
-const sunDirection = new THREE.Vector3(-0.54, 0.37, -0.75).normalize();
-const haze = new THREE.Color(0xe8ae8f);
-const graphite = new THREE.MeshStandardMaterial({ color: 0x202837, roughness: 0.74 });
-const shell = new THREE.MeshStandardMaterial({ color: 0xffe8c4, roughness: 0.41 });
-const amber = new THREE.MeshStandardMaterial({ color: 0xd75d2b, roughness: 0.62 });
-const visor = new THREE.MeshStandardMaterial({ color: 0x223747, metalness: 0.35, roughness: 0.26 });
+const sunDirection = new THREE.Vector3(-0.45, 0.19, -0.87).normalize();
+const graphite = new THREE.MeshStandardMaterial({ color: 0x192634, roughness: 0.67, metalness: 0.18 });
+const armor = new THREE.MeshStandardMaterial({ color: 0xf2974e, roughness: 0.33, metalness: 0.30 });
 const energy = new THREE.MeshBasicMaterial({ color: 0x64f5ef });
-const exhaustGeometry = new THREE.ConeGeometry(0.82, 1, 12);
+const exhaustGeometry = new THREE.CylinderGeometry(0.035, 0.88, 1, 16, 1, true);
 const engineAxis = new THREE.Vector3(0, 1, 0);
 
 function makeEngine(
   rig: THREE.Group, position: readonly [number, number, number],
-  exhaustDirection: THREE.Vector3, radius: number, color: number, length: number,
+  exhaustDirection: THREE.Vector3, radius: number, color: number, length: number, clock: { value: number },
 ) {
   const engine = new THREE.Group();
   engine.position.set(...position);
   engine.quaternion.setFromUnitVectors(engineAxis, exhaustDirection);
   const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.76, 0.14, 16), graphite);
   engine.add(nozzle);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.08, radius * 1.04, 0.044, 16), armor);
+  collar.position.y = 0.025;
+  engine.add(collar);
 
   const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.85, 0.018, 6, 16), energy);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.07;
   engine.add(rim);
 
-  const material = new THREE.MeshBasicMaterial({
-    color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
+  const material = new THREE.ShaderMaterial({
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: {
+      tint: { value: new THREE.Color(color) },
+      opacity: { value: 0 },
+      time: clock,
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 plumeUv;
+      void main() {
+        plumeUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 plumeUv;
+      uniform vec3 tint;
+      uniform float opacity;
+      uniform float time;
+      void main() {
+        float lengthwise = plumeUv.y;
+        float rings = 0.78 + 0.22 * sin(lengthwise * 31.0 - time * 26.0 + sin(plumeUv.x * 19.0));
+        float fade = pow(1.0 - lengthwise, 1.45) * smoothstep(0.0, 0.065, lengthwise);
+        vec3 color = mix(tint, vec3(0.88, 0.99, 1.0), pow(1.0 - lengthwise, 3.0) * 0.78);
+        gl_FragColor = vec4(color, opacity * fade * rings);
+        #include <colorspace_fragment>
+      }
+    `,
   });
   const exhaust = new THREE.Mesh(exhaustGeometry, material);
   engine.add(exhaust);
@@ -38,145 +68,54 @@ function makeEngine(
   return (power: number, boosted = false) => {
     const strength = Math.abs(power);
     const reversed = power < 0;
-    exhaust.visible = strength > 0.01;
+    exhaust.visible = strength > 0.001;
     const plumeLength = length * Math.sqrt(strength) * (boosted ? 1.4 : 1);
     exhaust.scale.set(radius, plumeLength, radius);
     exhaust.rotation.z = reversed ? Math.PI : 0;
     exhaust.position.y = (0.075 + plumeLength / 2) * (reversed ? -1 : 1);
-    material.color.setHex(boosted ? 0x80fff2 : color);
-    material.opacity = Math.min(0.82, 0.25 + strength * 0.75);
+    material.uniforms.tint.value.setHex(boosted ? 0x50eefa : color);
+    material.uniforms.opacity.value = (0.28 + strength * 0.45) * THREE.MathUtils.smoothstep(strength, 0, 0.12);
   };
 }
 
-function makeRider() {
+function makeRig(model: THREE.Group, clock: { value: number }) {
+  const rider = model.getObjectByName('Rider');
+  const board = model.getObjectByName('Board');
+  if (!rider || !board) throw new Error('Hoverboard model is missing its Rider or Board node.');
+
+  model.traverse((object) => {
+    if (object instanceof THREE.Mesh) {
+      object.castShadow = true;
+      object.receiveShadow = true;
+    }
+  });
+
   const rig = new THREE.Group();
-  const body = new THREE.Group();
-  rig.add(body);
-
-  function capsule(radius: number, length: number, material: THREE.Material) {
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 4, 12), material);
-    mesh.castShadow = true;
-    return mesh;
-  }
-
-  function limb(from: [number, number, number], to: [number, number, number], radius: number, material: THREE.Material) {
-    const start = new THREE.Vector3(...from);
-    const end = new THREE.Vector3(...to);
-    const direction = end.clone().sub(start);
-    const mesh = capsule(radius, Math.max(0.05, direction.length() - radius), material);
-    mesh.position.copy(start).lerp(end, 0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
-    body.add(mesh);
-  }
-
-  const deck = capsule(0.49, 2.08, shell);
-  deck.rotation.x = Math.PI / 2;
-  deck.scale.z = 0.25;
+  const deck = new THREE.Group();
   rig.add(deck);
-
-  const underside = capsule(0.41, 1.95, graphite);
-  underside.rotation.x = Math.PI / 2;
-  underside.scale.z = 0.27;
-  underside.position.y = -0.14;
-  rig.add(underside);
-
-  for (const side of [-1, 1]) {
-    const rail = capsule(0.039, 1.73, energy);
-    rail.rotation.x = Math.PI / 2;
-    rail.position.set(side * 0.414, -0.08, 0.08);
-    rig.add(rail);
-  }
-
+  deck.add(model);
   const liftEngines = liftMounts.map((mount) => makeEngine(
-    rig, mount, new THREE.Vector3(0, -1, 0), 0.13, 0x62fcf3, 0.91,
+    deck, mount, new THREE.Vector3(0, -1, 0), 0.13, 0x62fcf3, 1.05, clock,
   ));
   const sideEngines = sideMounts.map(({ position, thrustDirection }) => makeEngine(
-    rig, position, new THREE.Vector3(-thrustDirection, 0, 0), 0.085, 0xb0e5ff, 0.61,
+    deck, position, new THREE.Vector3(-thrustDirection, 0, 0), 0.085, 0xb0e5ff, 0.68, clock,
   ));
-  const driveEngine = makeEngine(rig, driveMount, new THREE.Vector3(0, 0, 1), 0.19, 0xffa76a, 1.65);
+  const driveEngine = makeEngine(deck, driveMount, new THREE.Vector3(0, 0, 1), 0.19, 0xffa76a, 1.95, clock);
 
-  // A low, staggered stance keeps the rider's silhouette legible from behind.
-  limb([-0.18, 0.93, -0.16], [-0.22, 0.52, -0.59], 0.135, graphite);
-  limb([-0.22, 0.52, -0.59], [-0.16, 0.25, -0.66], 0.115, graphite);
-  limb([0.14, 0.93, 0.09], [0.32, 0.53, 0.46], 0.145, graphite);
-  limb([0.32, 0.53, 0.46], [0.19, 0.24, 0.64], 0.112, graphite);
-  limb([-0.17, 0.2, -0.55], [-0.22, 0.2, -0.78], 0.11, shell);
-  limb([0.19, 0.2, 0.75], [0.12, 0.2, 0.53], 0.11, shell);
-
-  const jacket = capsule(0.31, 0.47, amber);
-  jacket.scale.set(1, 1, 0.72);
-  jacket.rotation.x = -0.22;
-  jacket.position.set(0, 1.16, -0.12);
-  body.add(jacket);
-
-  const pack = capsule(0.21, 0.24, shell);
-  pack.scale.z = 0.44;
-  pack.position.set(0.015, 1.23, 0.097);
-  pack.rotation.x = -0.22;
-  body.add(pack);
-
-  limb([-0.28, 1.39, -0.19], [-0.53, 1.05, -0.39], 0.095, amber);
-  limb([-0.53, 1.05, -0.39], [-0.48, 0.98, -0.68], 0.081, shell);
-  limb([0.27, 1.38, -0.14], [0.57, 1.08, 0.18], 0.097, amber);
-  limb([0.57, 1.08, 0.18], [0.54, 1.01, -0.11], 0.081, shell);
-
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.225, 20, 12), shell);
-  helmet.scale.z = 1.12;
-  helmet.position.set(0.01, 1.72, -0.22);
-  helmet.castShadow = true;
-  body.add(helmet);
-  const face = new THREE.Mesh(new THREE.SphereGeometry(0.193, 20, 12), visor);
-  face.scale.y = 0.65;
-  face.position.set(0.015, 1.72, -0.333);
-  body.add(face);
-
-  return { rig, body, liftEngines, sideEngines, driveEngine };
+  return { rig, deck, animateRider: createRiderAnimation(rider), liftEngines, sideEngines, driveEngine };
 }
 
-function makeSky() {
-  const material = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      horizon: { value: haze },
-      zenith: { value: new THREE.Color(0x5d6b97) },
-      sunDir: { value: sunDirection },
-    },
-    vertexShader: `
-      varying vec3 direction;
-      void main() {
-        direction = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec3 direction;
-      uniform vec3 horizon;
-      uniform vec3 zenith;
-      uniform vec3 sunDir;
-      void main() {
-        vec3 ray = normalize(direction);
-        float gradient = smoothstep(-0.05, 0.67, ray.y);
-        vec3 color = mix(horizon, zenith, gradient);
-        float facing = max(0.0, dot(ray, sunDir));
-        color += vec3(0.30, 0.15, 0.075) * pow(facing, 15.0);
-        color += vec3(0.62, 0.38, 0.16) * pow(facing, 170.0);
-        color = mix(color, vec3(1.0, 0.86, 0.65), smoothstep(0.99925, 0.99956, facing));
-        gl_FragColor = vec4(color, 1.0);
-        #include <colorspace_fragment>
-      }
-    `,
-  });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(680, 28, 16), material);
-  sky.renderOrder = -1;
-  return sky;
-}
-
-export function createScene(viewport: HTMLElement) {
+export async function createScene(viewport: HTMLElement, terrain: Terrain) {
+  const { scene: model } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/hoverboard.glb`);
+  const visualClock = { value: 0 };
+  const { rig, deck, animateRider, liftEngines, sideEngines, driveEngine } = makeRig(model, visualClock);
+  const { groundHeight, map } = terrain;
+  const tuning = map.id === 'slopes';
+  const haze = new THREE.Color(tuning ? 0x98b3c5 : 0xf0ad86);
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(haze, 90, 425);
   const camera = new THREE.PerspectiveCamera(59, 1, 0.25, 800);
-  const sky = makeSky();
+  const sky = makeSky(haze, tuning, sunDirection);
   scene.add(sky);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -185,20 +124,53 @@ export function createScene(viewport: HTMLElement) {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   viewport.append(renderer.domElement);
 
-  const fill = new THREE.HemisphereLight(0xffe4d2, 0x9c869d, 2.05);
-  const sun = new THREE.DirectionalLight(0xffd7ae, 2.7);
+  const fill = new THREE.HemisphereLight(tuning ? 0xd4f0ff : 0xffdfc7, tuning ? 0x64728e : 0x806788, 1.85);
+  const sun = new THREE.DirectionalLight(tuning ? 0xe5f6ff : 0xffce98, 3.05);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.radius = 2;
   Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 65 });
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.normalBias = 0.09;
   scene.add(fill, sun, sun.target);
 
-  const { rig, body, liftEngines, sideEngines, driveEngine } = makeRider();
   scene.add(rig);
+  const wake = createWake(scene, terrain);
 
+  const hoverWash = { value: new THREE.Vector3() };
   const terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
+  const surfaceDetail = tuning ? `
+    vec2 cell = ground / 4.0;
+    vec2 pixel = max(vec2(0.001), fwidth(cell));
+    vec2 edge = abs(fract(cell - 0.5) - 0.5) / pixel;
+    float fade = 1.0 - smoothstep(0.2, 0.65, max(pixel.x, pixel.y));
+    float grid = (1.0 - smoothstep(0.2, 1.1, min(edge.x, edge.y))) * fade;
+    vec2 coarseCell = ground / 16.0;
+    vec2 coarseEdge = abs(fract(coarseCell - 0.5) - 0.5) / max(vec2(0.001), fwidth(coarseCell));
+    float seams = (1.0 - smoothstep(0.4, 1.6, min(coarseEdge.x, coarseEdge.y))) * fade;
+    float laneArea = 1.0 - smoothstep(5.96, 6.03, abs(ground.x));
+    float laneDistance = abs(abs(ground.x) - 6.0);
+    float lane = (1.0 - smoothstep(0.055, 0.055 + fwidth(ground.x), laneDistance)) * fade;
+    float dash = (1.0 - smoothstep(0.055, 0.055 + fwidth(ground.x), abs(ground.x)));
+    dash *= (1.0 - smoothstep(0.30, 0.37, abs(fract(ground.y / 8.0) - 0.5))) * fade;
+    float crossMarks = (1.0 - smoothstep(0.10, 0.10 + fwidth(ground.y), abs(fract(ground.y / 24.0 - 0.5) - 0.5) * 24.0));
+    crossMarks *= (smoothstep(4.55, 4.60, abs(ground.x)) - smoothstep(5.30, 5.35, abs(ground.x))) * fade;
+    float grit = (visualNoise(ground * 16.0) - 0.5) * (1.0 - smoothstep(0.025, 0.12, max(fwidth(ground.x), fwidth(ground.y))));
+    diffuseColor.rgb *= (1.0 + 0.16 * grid - 0.23 * seams + 0.23 * laneArea + 0.11 * grit);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.61, 0.68), 0.66 * lane + 0.45 * dash);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.39, 0.13), crossMarks * 0.72);
+  ` : `
+    float drift = visualNoise(ground * 0.028);
+    float flow = dot(ground, vec2(0.46, 1.0)) + 0.95 * sin(ground.x * 0.33 + drift * 3.0);
+    float ripple = flow * 6.2 + 0.50 * sin(ground.y * 1.8 + 5.0 * drift);
+    float fade = 1.0 - smoothstep(0.75, 2.4, fwidth(ripple));
+    float sandGrain = (visualNoise(ground * 22.0) - 0.5) * (1.0 - smoothstep(0.02, 0.10, max(fwidth(ground.x), fwidth(ground.y))));
+    float vane = sin(ripple) * 0.065 + sin(ripple * 2.0 - 0.5) * 0.019;
+    float strata = 0.07 * sin(terrainPoint.y * 0.29 + 3.8 * drift + sin(ground.x * 0.028));
+    diffuseColor.rgb *= 1.0 + fade * vane + 0.14 * sandGrain + strata + (drift - 0.5) * 0.24;
+  `;
   terrainMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.hoverWash = hoverWash;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 terrainPoint;')
       .replace('#include <begin_vertex>', `
@@ -206,19 +178,27 @@ export function createScene(viewport: HTMLElement) {
         terrainPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;
       `);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 terrainPoint;')
+      .replace('#include <common>', `
+        #include <common>
+        varying vec3 terrainPoint;
+        uniform vec3 hoverWash;
+        ${valueNoise}
+      `)
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         vec2 ground = terrainPoint.xz;
-        float flow = dot(ground, vec2(0.46, 1.0)) + 0.65 * sin(ground.x * 0.37);
-        float ripple = flow * 6.8 + 0.3 * sin(ground.y * 1.8);
-        float fade = 1.0 - smoothstep(0.7, 2.8, fwidth(ripple));
-        diffuseColor.rgb *= 1.0 + 0.048 * fade * sin(ripple) + 0.025 * sin(flow * 1.3);
+        ${surfaceDetail}
+      `)
+      .replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        vec2 washDelta = terrainPoint.xz - hoverWash.xy;
+        float wash = exp(-dot(washDelta, washDelta) * 0.68) * hoverWash.z;
+        totalEmissiveRadiance += vec3(0.08, 0.31, 0.33) * wash;
       `);
   };
-  const sand = new THREE.Color(0xbd795b);
-  const redSand = new THREE.Color(0x9b5349);
-  const lightSand = new THREE.Color(0xd69669);
+  const baseColor = new THREE.Color(tuning ? 0x405d73 : 0xc47d58);
+  const lowColor = new THREE.Color(tuning ? 0x293d50 : 0x8e4c54);
+  const highColor = new THREE.Color(tuning ? 0x5f8190 : 0xedaa72);
   const color = new THREE.Color();
   const normal = new THREE.Vector3();
 
@@ -229,13 +209,13 @@ export function createScene(viewport: HTMLElement) {
       const x = tile.x + tile.vertices[i];
       const y = tile.vertices[i + 1];
       const z = tile.z + tile.vertices[i + 2];
-      const dx = duneHeight(x + 1, z) - duneHeight(x - 1, z);
-      const dz = duneHeight(x, z + 1) - duneHeight(x, z - 1);
+      const dx = map.height(x + 1, z) - map.height(x - 1, z);
+      const dz = map.height(x, z + 1) - map.height(x, z - 1);
       normal.set(-dx, 2, -dz).normalize().toArray(normals, i);
-      const layers = Math.sin(y * 0.21 + Math.sin(x * 0.031) * 0.55);
+      const layers = tuning ? 0 : Math.sin(y * 0.21 + Math.sin(x * 0.031) * 0.55);
       const low = Math.max(0, Math.min(1, (18 - y) / 62));
       const high = Math.max(0, Math.min(1, (y + 13) / 66));
-      color.copy(sand).lerp(redSand, low * 0.74).lerp(lightSand, high * 0.52);
+      color.copy(baseColor).lerp(lowColor, low * 0.74).lerp(highColor, high * 0.52);
       color.multiplyScalar(1 + layers * 0.07).toArray(colors, i);
     }
 
@@ -261,6 +241,7 @@ export function createScene(viewport: HTMLElement) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
+    wake.resize(height * renderer.getPixelRatio());
   }
   new ResizeObserver(resize).observe(viewport);
   resize();
@@ -271,28 +252,36 @@ export function createScene(viewport: HTMLElement) {
 
   function snapCamera() {
     cameraHeading = undefined;
+    wake.reset();
   }
 
-  const boardForward = new THREE.Vector3();
+  const deckRotation = new THREE.Quaternion();
 
   function render(ride: RideState, dt: number) {
-    const { position: { x, y, z }, rotation, speed } = ride;
+    visualClock.value += dt;
+    const { position: { x, y, z }, rotation, speed, acceleration } = ride;
     const snap = cameraHeading === undefined;
     rig.position.set(x, y, z);
     rig.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
-    boardForward.set(0, 0, -1).applyQuaternion(rig.quaternion);
-    const heading = Math.atan2(boardForward.x, -boardForward.z);
-    const previousHeading = cameraHeading ?? heading;
-    const turn = Math.atan2(Math.sin(heading - previousHeading), Math.cos(heading - previousHeading));
-    cameraHeading = previousHeading + turn * (1 - Math.exp(-5 * dt));
+    deck.rotation.x = animateRider(ride, dt, snap);
+    const { x: moveX, z: moveZ } = ride.horizontalVelocity;
+    const followMotion = THREE.MathUtils.smoothstep(Math.hypot(moveX, moveZ), 0.8, 4);
+    cameraHeading ??= map.spawn.heading;
+    if (followMotion > 0) {
+      const turn = Math.atan2(moveX, -moveZ) - cameraHeading;
+      const shortestTurn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      cameraHeading += shortestTurn * (1 - Math.exp(-5 * followMotion * dt));
+    }
     const forwardX = Math.sin(cameraHeading);
     const forwardZ = -Math.cos(cameraHeading);
     const speedBlend = Math.min(speed / 39, 1);
 
-    body.rotation.x = -speedBlend * 0.16;
     liftEngines.forEach((engine, index) => engine(ride.liftPower[index]));
     sideEngines.forEach((engine, index) => engine(ride.sidePower[index]));
     driveEngine(ride.drivePower, ride.boosting);
+    const meanLift = ride.liftPower.reduce((sum, power) => sum + power, 0) / ride.liftPower.length;
+    hoverWash.value.set(x, z, (1 - THREE.MathUtils.smoothstep(ride.clearance, 0.9, 3.2)) * meanLift * 0.8);
+    wake.update(ride, deckRotation.multiplyQuaternions(rig.quaternion, deck.quaternion), meanLift, dt);
 
     const cameraDistance = 9.2 + speedBlend * 2.8;
     const camX = x - forwardX * cameraDistance;
@@ -303,10 +292,13 @@ export function createScene(viewport: HTMLElement) {
 
     const lookX = x + forwardX * 13;
     const lookZ = z + forwardZ * 13;
-    const lookY = y + Math.min(3.5, Math.max(-3.8, (duneHeight(lookX, lookZ) - y) * 0.37));
+    const lookY = y + Math.min(3.5, Math.max(-3.8, (map.height(lookX, lookZ) - y) * 0.37));
     focus.set(lookX, THREE.MathUtils.lerp(focus.y, lookY, snap ? 1 : 1 - Math.exp(-11 * dt)), lookZ);
     camera.lookAt(focus);
-    camera.fov = 59 + speedBlend * 9;
+    const accelerationFov = ride.boosting ? 18 * THREE.MathUtils.smoothstep(acceleration, 1, 26) : 0;
+    const targetFov = 59 + speedBlend * 9 + accelerationFov;
+    const fovResponse = targetFov > camera.fov ? 12 : 5;
+    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, snap ? 1 : 1 - Math.exp(-fovResponse * dt));
     camera.updateProjectionMatrix();
 
     sky.position.copy(camera.position);
