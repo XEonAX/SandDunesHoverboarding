@@ -8,7 +8,7 @@ export const flightCapacity = 120_000;
 const gravity = 9.81;
 const horizontalDrag = 0.11;
 const verticalDrag = 0.08;
-const hoverHeight = 1.2;
+const hoverHeight = 1.8;
 const landingClearance = 2.0;
 const liftClearance = hoverHeight + liftMounts[0][1];
 const flightAcceleration = 29;
@@ -139,7 +139,7 @@ export async function createPhysics(terrain: Terrain) {
   let airborne = false;
   let takeoffLean = 0;
   let pendingEnergy = 0;
-  let storedEnergy = 0;
+  let storedEnergy = flightCapacity;
   let slopeAngle = 0;
   let efficiency = 1;
 
@@ -206,7 +206,8 @@ export async function createPhysics(terrain: Terrain) {
     liftTime = distance = acceleration = forwardAcceleration = 0;
     airborne = false;
     takeoffLean = 0;
-    pendingEnergy = storedEnergy = slopeAngle = 0;
+    pendingEnergy = slopeAngle = 0;
+    storedEnergy = flightCapacity;
     efficiency = 1;
     forecastDrive.set(0, 0, 0);
     for (const jet of liftJets) {

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import type { RideState } from './physics';
 import { makeSky, valueNoise } from './atmosphere';
 import { liftMounts } from './board';
@@ -137,6 +140,47 @@ function makeRig(model: THREE.Group, clock: { value: number }) {
   return { rig, deck, animateRider: createRiderAnimation(rider), liftEngines };
 }
 
+function makeOriginBeacon(ground: number, beamLength: number) {
+  const beacon = new THREE.Group();
+  beacon.name = 'Dunes origin beacon';
+  beacon.position.y = ground;
+
+  const housing = new THREE.MeshStandardMaterial({ color: ink, roughness: 0.7, metalness: 0.3 });
+  const rim = new THREE.MeshStandardMaterial({ color: alloy, roughness: 0.45, metalness: 0.5 });
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.2, 0.16, 12), housing);
+  plate.receiveShadow = true;
+  const inset = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.7, 0.055, 24), rim);
+  inset.position.y = 0.073;
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.39, 1.47, 48), arc);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.103;
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.11, 24), arc);
+  lens.position.y = 0.108;
+  beacon.add(plate, inset, ring, lens);
+
+  const geometry = new LineGeometry().setPositions([0, 0.16, 0, 0, 18, 0, 0, beamLength, 0]);
+  const layers = [
+    { color: 0x36d9ee, linewidth: 7, opacity: 0.24 },
+    { color: 0xb8faff, linewidth: 2, opacity: 0.95 },
+  ];
+  for (const [index, layer] of layers.entries()) {
+    const material = new LineMaterial({ ...layer, transparent: true, depthTest: true, depthWrite: false, fog: false, toneMapped: false });
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float beamHeight;')
+        .replace('#include <fog_vertex>', 'beamHeight = position.y < 0.5 ? instanceStart.y : instanceEnd.y;\n#include <fog_vertex>');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float beamHeight;')
+        .replace('gl_FragColor = vec4( diffuseColor.rgb, alpha );',
+          'gl_FragColor = vec4( diffuseColor.rgb, alpha * smoothstep( 0.16, 18.0, beamHeight ) );');
+    };
+    const beam = new Line2(geometry, material);
+    beam.renderOrder = 3 + index;
+    beacon.add(beam);
+  }
+  return beacon;
+}
+
 export async function createScene(viewport: HTMLElement, terrain: Terrain) {
   const { scene: model } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/hoverboard.glb`);
   const visualClock = { value: 0 };
@@ -149,6 +193,10 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
   const camera = new THREE.PerspectiveCamera(59, 1, 0.25, 800);
   const sky = makeSky(haze, tuning, sunDirection);
   scene.add(sky);
+
+  const beaconLength = 4000;
+  const originBeacon = tuning ? undefined : makeOriginBeacon(groundHeight(0, 0), beaconLength);
+  if (originBeacon) scene.add(originBeacon);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.65));
@@ -338,6 +386,9 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     const targetFov = 59 + speedBlend * 9 + accelerationFov;
     const fovResponse = targetFov > camera.fov ? 12 : 5;
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, snap ? 1 : 1 - Math.exp(-fovResponse * dt));
+    if (originBeacon) {
+      camera.far = Math.max(800, camera.position.distanceTo(originBeacon.position) + beaconLength + 1);
+    }
     camera.updateProjectionMatrix();
 
     sky.position.copy(camera.position);

@@ -15,7 +15,7 @@ Open the URL printed by Vite. Run `npm run build` to type-check and bundle into 
 
 ## Maps
 
-- **Dunes**, the default map, starts in a low basin at the origin. The dunes grow taller and broader with straight-line distance from the origin, and the average elevation rises gradually.
+- **Dunes**, the default map, starts in a low basin at the origin. A circular emitter marks the basin floor and sends up a beacon visible beyond the terrain draw distance when you have a clear line of sight. The dunes grow taller and broader with straight-line distance from the origin, and the average elevation rises gradually.
 - **Tuning slopes** starts on a flat deck facing straight 10°, 20°, and 35° descents, with flat sections between them, a long runout, and a 15° climb. The grid marks 4 m intervals, and the HUD shows the local slope angle.
 
 Use the **Map** selector to start a fresh run on either course. The tuning map is also available at `?map=slopes`. Press **R** to return to the selected map's start after a crash or anytime during a ride.
@@ -32,7 +32,7 @@ The HUD shows horizontal and vertical speed, current height above ground, and th
 | Shift + drive, brake, or lift | Boost aligned thrust or brake harder | Boost lift or forward drive carried off a crest when aligned with travel |
 | R | Reset to spawn | Reset to spawn |
 
-The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Lift** or **Boost** with another finger. Ride downhill to build your first charge.
+The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Lift** or **Boost** with another finger. Each run starts with a full reserve. Recover energy on landing to refill it.
 
 ## How the board rides
 
