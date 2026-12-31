@@ -36,16 +36,13 @@
           <span id="height-range"></span>
           <span id="slope" hidden>0° slope</span>
           <span id="energy" class="energy"></span>
-          <div id="boost-meter" class="boost-meter" role="meter" aria-label="Boost charge" aria-valuemin="0" aria-valuenow="0">
-            <span class="boost-banked" aria-hidden="true"></span>
-            <span class="boost-pending" aria-hidden="true"></span>
+          <div id="flight-meter" class="flight-meter" role="meter" aria-label="Lift reserve" aria-valuemin="0" aria-valuenow="0">
+            <span class="flight-banked" aria-hidden="true"></span>
+            <span class="flight-pending" aria-hidden="true"></span>
           </div>
           <span id="flare-charge" class="flare-charge" hidden></span>
-          <span id="boost-level" class="energy" hidden></span>
+          <span id="flight-level" class="energy" hidden></span>
         </div>
-        <button id="auto-trim" class="trim-toggle" type="button" aria-pressed="true">
-          Auto trim <span aria-hidden="true">On</span>
-        </button>
       </aside>
 
       <aside id="landing" class="landing" aria-label="Landing guide" hidden>
@@ -57,41 +54,28 @@
           <meter id="landing-meter" min="0" max="1" optimum="1" value="1" aria-label="Landing recovery"></meter>
           <p id="landing-trim" class="landing-trim" hidden></p>
         </div>
-        <div class="touch-trim" aria-label="Trim controls">
-          <button type="button" data-key="KeyK">Nose up</button>
-          <button type="button" data-key="KeyI">Nose down</button>
-          <button type="button" data-key="KeyJ">Roll left</button>
-          <button type="button" data-key="KeyL">Roll right</button>
-        </div>
       </aside>
 
       <footer class="controls" aria-label="Controls">
         <div class="keyboard-controls">
-          <div><kbd>W</kbd> <span>Throttle</span></div>
-          <div><kbd>A</kbd> <kbd>D</kbd> <span>Spin</span></div>
-          <div><kbd>Q</kbd> <kbd>E</kbd> <span>Strafe</span></div>
-          <div><kbd>S</kbd> <span>Reverse</span></div>
-          <div><kbd>X</kbd> <span>Brake</span></div>
-          <div><kbd>Shift</kbd> <span>Boost</span></div>
-          <div><kbd>Space</kbd> <span>Lift</span></div>
-          <div title="I nose down, K nose up, J roll left, L roll right"><kbd>I J K L</kbd> <span>Trim</span></div>
+          <div><kbd>W</kbd> <kbd>S</kbd> <span id="lean-guide">Drive / brake</span></div>
+          <div><kbd>A</kbd> <kbd>D</kbd> <span id="steer-guide">Carve</span></div>
+          <div><kbd>Space</kbd> <span>Powered lift</span></div>
+          <div><kbd>Shift</kbd> + <kbd>WASD</kbd> <span>Air tricks</span></div>
           <div><kbd>R</kbd> <span>Reset</span></div>
         </div>
         <div class="touch-controls">
-          <div class="touch-aux">
-            <button type="button" data-key="ArrowDown">Reverse</button>
-            <button id="boost-button" type="button" data-key="ShiftLeft" disabled>Boost</button>
+          <div class="touch-group">
+            <button type="button" data-key="ArrowLeft" aria-label="Lean left">←</button>
+            <button type="button" data-key="ArrowRight" aria-label="Lean right">→</button>
           </div>
           <div class="touch-group">
-            <button type="button" data-key="ArrowLeft" aria-label="Spin left">↶</button>
-            <button type="button" data-key="ArrowRight" aria-label="Spin right">↷</button>
-            <button type="button" data-key="KeyQ" aria-label="Strafe left">←</button>
-            <button type="button" data-key="KeyE" aria-label="Strafe right">→</button>
+            <button type="button" data-key="ArrowUp" aria-label="Lean forward">↑</button>
+            <button type="button" data-key="ArrowDown" aria-label="Lean back">↓</button>
           </div>
           <div class="touch-group">
-            <button type="button" data-key="Space">Lift</button>
-            <button type="button" data-key="KeyX">Brake</button>
-            <button type="button" data-key="ArrowUp" class="throttle">Go</button>
+            <button type="button" data-key="ShiftLeft">Trick</button>
+            <button type="button" data-key="Space" class="throttle">Lift</button>
           </div>
         </div>
       </footer>

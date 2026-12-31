@@ -1,6 +1,6 @@
 # Undulation
 
-A browser-based 3D hoverboard game with four lift engines, a rear drive engine, and four side thrusters. Both maps stream terrain around the rider.
+A browser-based 3D hoverboard game with four lift jets for drive and flight and four side thrusters for turning. Both maps stream terrain around the rider.
 
 ## Run locally
 
@@ -23,38 +23,25 @@ The HUD shows horizontal and vertical speed, current height above ground, and th
 
 ## Controls
 
-| Action | Input |
-| --- | --- |
-| Throttle | W or ↑ |
-| Spin | A and D or ← and → |
-| Strafe | Q and E |
-| Reverse | S or ↓ |
-| Brake | X |
-| Fire stored boost | Hold Shift |
-| Lift | Hold Space |
-| Trim | I for nose down, K for nose up, J to roll left, L to roll right |
-| Reset to spawn | R |
+| Input | Near the ground | In the air |
+| --- | --- | --- |
+| W / S | Lean forward to drive or lean back to brake | Pitch nose down or up |
+| A / D | Carve left or right | Bank left or right |
+| Space | Launch using stored lift charge | Hold for powered lift, release to coast |
+| Shift + W / S | Ready a flip for takeoff | Forward or backward flip |
+| Shift + A / D | Ready a roll for takeoff | Left or right barrel roll |
+| R | Reset to spawn | Reset to spawn |
 
-WASD and QE cover basic riding. Automatic trim eases off high in the air and returns on approach. IJKL gives you optional pitch and roll corrections, including at hover height.
-Use the HUD’s **Auto trim** switch to toggle automatic attitude and heading correction. Manual trim and lift remain available. The setting is saved between rides.
-With **Auto trim** off, hold **I/K** for continuous pitch loops or **J/L** for barrel rolls. At 6.5 m of clearance the controls reach full rotation authority. They blend back to hover trim starting at 3.2 m.
-
-Hold **Space** or the touch **Lift** button for extra lift at any height. Each nozzle pushes harder close to the surface and quickly tapers to weaker thrust that slows a fall. Releasing the control ramps the engines back toward automatic hover power.
-
-On touch devices, hold **Go** to throttle, use the curved arrows to spin, and use the straight arrows to strafe.
-Banking vectors lift sideways. Pitching nose-down pushes forward, and pitching nose-up pushes backward.
-
-Throttle, reverse, brake, spin, strafe, pitch, and roll take 0.2 seconds to ramp up or down. Automatic lift builds faster than it fades. The board rocks gently at idle and holds its hover point on flat ground once it slows.
+The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Trick** or **Lift** with another finger. Ride downhill to build your first charge. A trick starts once there is enough predicted airtime. It completes after you release the keys. An opposite trick input cancels it.
 
 ## How the board rides
 
-- The low-mounted battery keeps the center of mass below the lift engines. The four engines trim pitch and roll and begin the landing flare based on closing speed and distance. They slow the descent through thrust and keep supporting the board as it settles to hover height. On a slope gravity pulls the board downhill with the throttle released.
-- The rear engine delivers its best thrust when the deck is parallel to the terrain. The HUD shows the current thrust efficiency.
-- Reverse drives the rear engine backward. Braking uses the rear and side thrusters against motion, vectors available lift into the slowdown, and adds aerodynamic drag at speed.
-- The boost meter fills with striped charge as the lift engines do braking work. On touchdown, the amount earned becomes solid stored charge. The landing guide shows the slope angle, recovery percentage, and which way to trim. Each recovered joule unlocks 12 joules of battery-assisted boost, up to 1 MJ stored. Hold **Shift** or **Boost** to use it. Boost ramps up in 0.2 seconds and tapers as the reserve runs low. Releasing the control saves the remaining charge.
-- Boost thrust acts through the center of mass. High in a boosted flight, the board coasts in its current attitude until a descent calls for landing trim. The chase camera widens with speed and adds a stronger FOV increase based on acceleration during boost.
-- The chase camera follows horizontal travel through flips and slides. At low speed it holds its last heading.
-- The rider shifts weight toward the nose under acceleration, braces over the tail under braking, and leans into turns and strafes. During boost the rider drops into a low sprint tuck with both arms swept back. The deck pitches slightly in the rendered pose.
+- Lean vectors the lift jets along the terrain. Drive is strongest with the deck nearly parallel to the slope. Releasing the keys leaves momentum and gravity in charge.
+- In flight, hold W/S to pitch continuously or A/D to keep rolling. If you take off holding W or S, release and press it again or press the opposite key to pitch. Releasing the keys damps rotation. Near the surface, the suspension and landing trim take over. The trick controller drives the same jets through a full turn and brakes the rotation. The chase camera follows horizontal travel.
+- On approach, the side jets turn the nose toward horizontal travel so the board can touch down pointing the way it is moving.
+- Powered lift pushes along the board's up axis. Pitch or bank to direct that thrust. Space spends reserve on airflow and positive work, even at low speed. Releasing Space ramps the power down. With an empty reserve the board coasts under gravity.
+- The striped meter previews energy recovered from the braking work of the landing flare. Touching down with the deck parallel to the slope banks the most energy, up to 18 kJ. Powered lift draws from the reserve and cannot charge it. Landing recovery returns a fraction of the braking work.
+- The rider leans into acceleration and turns, braces when braking, and tucks during powered lift. These poses follow the board's physical motion.
 
 ## Editing the rider and board
 

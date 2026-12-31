@@ -10,8 +10,6 @@ const poses = [
   { side: 0, forward: -0.33, crouch: 0.15, twist: 0 },
   { side: -0.28, forward: 0.08, crouch: 0.10, twist: 0.24 },
   { side: 0.28, forward: 0.08, crouch: 0.10, twist: -0.24 },
-  { side: -0.33, forward: 0, crouch: 0.055, twist: 0 },
-  { side: 0.33, forward: 0, crouch: 0.055, twist: 0 },
   { tuck: 1 },
   { tuck: 0.5 },
 ];
@@ -180,33 +178,30 @@ export function createRiderAnimation(rider: Object3D) {
 
   const weights = new Array<number>(7).fill(0);
   return (ride: RideState, dt: number, snap: boolean) => {
-    const { steer, strafe, brake } = ride.controls;
+    const { steer, brake } = ride.controls;
     const accelerate = MathUtils.smoothstep(ride.forwardAcceleration, 0.6, 14) * (1 - brake);
     const brace = brake * Math.max(
       0.6 * MathUtils.smoothstep(ride.speed, 0.4, 12),
       MathUtils.smoothstep(-ride.acceleration, 1, 15),
     );
     const turn = steer * MathUtils.lerp(0.45, 1, MathUtils.smoothstep(ride.speed, 1, 20));
-    const side = strafe * 0.85;
-    const lateralBlend = Math.max(1, Math.abs(turn) + Math.abs(side));
-    const sprint = MathUtils.smoothstep(ride.boostLevel, 0, 0.40);
-    const lateralWeight = (1 - 0.60 * sprint) / lateralBlend;
+    const sprint = MathUtils.smoothstep(ride.flightLevel, 0, 0.40);
+    const lateralWeight = 1 - 0.60 * sprint;
     const targets = [
       accelerate * (1 - sprint), brace * (1 - sprint),
       Math.max(0, -turn) * lateralWeight, Math.max(0, turn) * lateralWeight,
-      Math.max(0, -side) * lateralWeight, Math.max(0, side) * lateralWeight,
       sprint,
     ];
     for (const [index, target] of targets.entries()) {
       weights[index] = snap ? target : MathUtils.damp(weights[index], target, target > weights[index] ? 11 : 7, dt);
     }
-    // Crossfade through the half tuck using the same damped boost weight.
-    const middle = 2 * Math.min(weights[6], 1 - weights[6]);
+    // Crossfade through the half tuck using the same damped flight weight.
+    const middle = 2 * Math.min(weights[4], 1 - weights[4]);
     for (const influences of meshWeights) {
-      for (let i = 0; i < 6; i++) influences[i] = weights[i];
-      influences[6] = weights[6] - middle / 2;
-      influences[7] = middle;
+      for (let i = 0; i < 4; i++) influences[i] = weights[i];
+      influences[4] = weights[4] - middle / 2;
+      influences[5] = middle;
     }
-    return MathUtils.degToRad(7 * weights[1] - 5 * weights[0] - 7 * weights[6]);
+    return MathUtils.degToRad(7 * weights[1] - 5 * weights[0] - 7 * weights[4]);
   };
 }

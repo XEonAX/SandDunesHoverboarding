@@ -1,7 +1,7 @@
 import './style.css';
 import { Quaternion } from 'three';
 import { selectMap } from './maps';
-import { boostCapacity, createPhysics, fixedStep } from './physics';
+import { flightCapacity, createPhysics, fixedStep } from './physics';
 import { createScene } from './scene';
 import { createTerrain, createTileStream } from './terrain';
 
@@ -15,12 +15,9 @@ const heightLabel = document.querySelector<HTMLElement>('#height')!;
 const heightRangeLabel = document.querySelector<HTMLElement>('#height-range')!;
 const efficiencyLabel = document.querySelector<HTMLElement>('#efficiency')!;
 const energyLabel = document.querySelector<HTMLElement>('#energy')!;
-const boostMeter = document.querySelector<HTMLElement>('#boost-meter')!;
-const boostLevelLabel = document.querySelector<HTMLElement>('#boost-level')!;
-const boostButton = document.querySelector<HTMLButtonElement>('#boost-button')!;
+const flightMeter = document.querySelector<HTMLElement>('#flight-meter')!;
+const flightLevelLabel = document.querySelector<HTMLElement>('#flight-level')!;
 const slopeLabel = document.querySelector<HTMLElement>('#slope')!;
-const autoTrimButton = document.querySelector<HTMLButtonElement>('#auto-trim')!;
-const autoTrimStatus = autoTrimButton.querySelector('span')!;
 const mapSelect = document.querySelector<HTMLSelectElement>('#map')!;
 const landingGuide = document.querySelector<HTMLElement>('#landing')!;
 const landingDetails = document.querySelector<HTMLElement>('#landing-details')!;
@@ -29,41 +26,17 @@ const landingQualityLabel = document.querySelector<HTMLElement>('#landing-qualit
 const landingMeter = document.querySelector<HTMLMeterElement>('#landing-meter')!;
 const landingTrim = document.querySelector<HTMLElement>('#landing-trim')!;
 const flareCharge = document.querySelector<HTMLElement>('#flare-charge')!;
-const capacityKj = boostCapacity / 1000;
+const leanGuide = document.querySelector<HTMLElement>('#lean-guide')!;
+const steerGuide = document.querySelector<HTMLElement>('#steer-guide')!;
+const capacityKj = flightCapacity / 1000;
 const heightFormat = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-boostMeter.setAttribute('aria-valuemax', String(capacityKj));
+flightMeter.setAttribute('aria-valuemax', String(capacityKj));
 
-const autoTrimKey = 'undulation.auto-trim';
-let autoTrim = true;
-try {
-  autoTrim = window.localStorage.getItem(autoTrimKey) !== 'off';
-} catch {
-  // The switch still works for this page when browser storage is unavailable.
-}
-
-function showAutoTrim() {
-  autoTrimButton.setAttribute('aria-pressed', String(autoTrim));
-  autoTrimStatus.textContent = autoTrim ? 'On' : 'Off';
-}
-
-showAutoTrim();
-autoTrimButton.addEventListener('click', (event) => {
-  autoTrim = !autoTrim;
-  showAutoTrim();
-  try {
-    window.localStorage.setItem(autoTrimKey, autoTrim ? 'on' : 'off');
-  } catch {
-    // Keep the active setting even if saving it fails.
-  }
-  if (event.detail > 0) autoTrimButton.blur();
-});
-
-function formatBoostCharge(joules: number) {
-  if (joules >= 1_000_000) return `${Number((joules / 1_000_000).toFixed(2))} MJ`;
+function formatCharge(joules: number) {
   return `${(joules / 1000).toFixed(1)} kJ`;
 }
 
-const capacityLabel = formatBoostCharge(boostCapacity);
+const capacityLabel = formatCharge(flightCapacity);
 const mapUrl = new URL(window.location.href);
 const map = selectMap(mapUrl.searchParams.get('map'));
 document.documentElement.dataset.map = map.id;
@@ -106,7 +79,7 @@ async function start() {
 
   const rideKeys = new Set([
     'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
-    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyX', 'KeyQ', 'KeyE', 'KeyI', 'KeyJ', 'KeyK', 'KeyL', 'Space',
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space',
     'ShiftLeft', 'ShiftRight',
   ]);
   const fromRotation = new Quaternion();
@@ -129,6 +102,8 @@ async function start() {
   }
 
   function reset() {
+    keyboard.clear();
+    pointers.clear();
     physics.reset();
     currentRide = physics.read();
     snapRide();
@@ -175,18 +150,14 @@ async function start() {
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
     const steer = Number(right) - Number(left);
-    const strafe = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'));
-    const pitch = Number(keys.has('KeyK')) - Number(keys.has('KeyI'));
-    const roll = Number(keys.has('KeyL')) - Number(keys.has('KeyJ'));
-    const throttle = keys.has('ArrowUp') || keys.has('KeyW');
-    const reverse = keys.has('ArrowDown') || keys.has('KeyS');
-    const brake = keys.has('KeyX');
-    const boost = keys.has('ShiftLeft') || keys.has('ShiftRight');
-    const hop = keys.has('Space');
+    const lean = Number(keys.has('ArrowUp') || keys.has('KeyW'))
+      - Number(keys.has('ArrowDown') || keys.has('KeyS'));
+    const lift = keys.has('Space');
+    const trick = keys.has('ShiftLeft') || keys.has('ShiftRight');
 
     while (accumulator >= fixedStep) {
       previousRide = currentRide;
-      physics.step({ steer, strafe, pitch, roll, throttle, reverse, brake, hop, boost, autoTrim });
+      physics.step({ lean, steer, lift, trick });
       currentRide = physics.read();
       const height = Math.max(0, currentRide.clearance);
       lowestHeight = Math.min(lowestHeight, height);
@@ -218,10 +189,9 @@ async function start() {
       speed: lerp(previousRide.speed, currentRide.speed),
       acceleration: lerp(previousRide.acceleration, currentRide.acceleration),
       forwardAcceleration: lerp(previousRide.forwardAcceleration, currentRide.forwardAcceleration),
-      boostLevel: lerp(previousRide.boostLevel, currentRide.boostLevel),
+      flightLevel: lerp(previousRide.flightLevel, currentRide.flightLevel),
       controls: {
         steer: lerp(previousRide.controls.steer, currentRide.controls.steer),
-        strafe: lerp(previousRide.controls.strafe, currentRide.controls.strafe),
         brake: lerp(previousRide.controls.brake, currentRide.controls.brake),
       },
       clearance,
@@ -245,32 +215,36 @@ async function start() {
     if (heightRangeLabel.textContent !== heightRange) heightRangeLabel.textContent = heightRange;
     const efficiency = `${Math.round(currentRide.efficiency * 100)}% thrust`;
     const landing = currentRide.landing;
-    const stored = currentRide.boostEnergy;
-    const pending = landing.flareBoostEnergy;
+    const leanHint = landing.airborne ? 'Pitch' : 'Drive / brake';
+    const steerHint = landing.airborne ? 'Bank' : 'Carve';
+    if (leanGuide.textContent !== leanHint) leanGuide.textContent = leanHint;
+    if (steerGuide.textContent !== steerHint) steerGuide.textContent = steerHint;
+    const stored = currentRide.flightEnergy;
+    const pending = landing.pendingEnergy;
     const totalKj = ((stored + pending) / 1000).toFixed(1);
-    const energy = `Boost · ${formatBoostCharge(stored + pending)} / ${capacityLabel}`;
-    const storedFill = `${(stored / boostCapacity * 100).toFixed(2)}%`;
-    const pendingFill = `${(pending / boostCapacity * 100).toFixed(2)}%`;
-    const pendingAmount = pending < 1000 ? `${Math.round(pending)} J` : formatBoostCharge(pending);
+    const energy = `Lift reserve · ${formatCharge(stored + pending)} / ${capacityLabel}`;
+    const storedFill = `${(stored / flightCapacity * 100).toFixed(2)}%`;
+    const pendingFill = `${(pending / flightCapacity * 100).toFixed(2)}%`;
+    const pendingAmount = pending < 1000 ? `${Math.round(pending)} J` : formatCharge(pending);
     const pendingText = `${pendingAmount} pending`;
-    const valueText = `${formatBoostCharge(stored)} stored${pending > 0 ? `, ${pendingText}` : ''}`;
-    const boostLevel = `Boosting · ${Math.round(currentRide.boostLevel * 100)}%`;
-    const burstActive = currentRide.boostLevel > 0;
+    const valueText = `${formatCharge(stored)} stored${pending > 0 ? `, ${pendingText}` : ''}`;
+    const flightStatus = currentRide.trickAxis === 'pitch' ? 'Flip'
+      : currentRide.trickAxis === 'roll' ? 'Barrel roll'
+        : currentRide.flightLevel > 0 ? `Lift · ${Math.round(currentRide.flightLevel * 100)}%` : '';
     if (efficiencyLabel.textContent !== efficiency) efficiencyLabel.textContent = efficiency;
     if (showSlope) {
       const slope = `${Math.round(currentRide.slopeAngle)}° slope`;
       if (slopeLabel.textContent !== slope) slopeLabel.textContent = slope;
     }
     if (energyLabel.textContent !== energy) energyLabel.textContent = energy;
-    if (boostMeter.style.getPropertyValue('--stored-fill') !== storedFill) boostMeter.style.setProperty('--stored-fill', storedFill);
-    if (boostMeter.style.getPropertyValue('--pending-fill') !== pendingFill) boostMeter.style.setProperty('--pending-fill', pendingFill);
-    if (boostMeter.getAttribute('aria-valuenow') !== totalKj) boostMeter.setAttribute('aria-valuenow', totalKj);
-    if (boostMeter.getAttribute('aria-valuetext') !== valueText) boostMeter.setAttribute('aria-valuetext', valueText);
+    if (flightMeter.style.getPropertyValue('--stored-fill') !== storedFill) flightMeter.style.setProperty('--stored-fill', storedFill);
+    if (flightMeter.style.getPropertyValue('--pending-fill') !== pendingFill) flightMeter.style.setProperty('--pending-fill', pendingFill);
+    if (flightMeter.getAttribute('aria-valuenow') !== totalKj) flightMeter.setAttribute('aria-valuenow', totalKj);
+    if (flightMeter.getAttribute('aria-valuetext') !== valueText) flightMeter.setAttribute('aria-valuetext', valueText);
     if (flareCharge.textContent !== pendingText) flareCharge.textContent = pendingText;
     flareCharge.hidden = pending === 0;
-    if (boostLevelLabel.textContent !== boostLevel) boostLevelLabel.textContent = boostLevel;
-    boostLevelLabel.hidden = !burstActive;
-    boostButton.disabled = currentRide.boostEnergy === 0;
+    if (flightLevelLabel.textContent !== flightStatus) flightLevelLabel.textContent = flightStatus;
+    flightLevelLabel.hidden = flightStatus === '';
 
     landingGuide.classList.toggle('in-flight', landing.airborne);
     landingDetails.hidden = !landing.airborne;

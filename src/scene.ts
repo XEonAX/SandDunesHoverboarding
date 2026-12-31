@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { RideState } from './physics';
 import { makeSky, valueNoise } from './atmosphere';
-import { driveMount, liftMounts, sideMounts } from './board';
+import { liftMounts, sideMounts } from './board';
 import { createRiderAnimation } from './rider';
 import type { Terrain, TerrainTile } from './terrain';
 import { createWake } from './wake';
@@ -65,15 +65,15 @@ function makeEngine(
   engine.add(exhaust);
   rig.add(engine);
 
-  return (power: number, boosted = false) => {
+  return (power: number, powered = false) => {
     const strength = Math.abs(power);
     const reversed = power < 0;
     exhaust.visible = strength > 0.001;
-    const plumeLength = length * Math.sqrt(strength) * (boosted ? 1.4 : 1);
+    const plumeLength = length * Math.sqrt(strength) * (powered ? 1.4 : 1);
     exhaust.scale.set(radius, plumeLength, radius);
     exhaust.rotation.z = reversed ? Math.PI : 0;
     exhaust.position.y = (0.075 + plumeLength / 2) * (reversed ? -1 : 1);
-    material.uniforms.tint.value.setHex(boosted ? 0x50eefa : color);
+    material.uniforms.tint.value.setHex(powered ? 0x50eefa : color);
     material.uniforms.opacity.value = (0.28 + strength * 0.45) * THREE.MathUtils.smoothstep(strength, 0, 0.12);
   };
 }
@@ -100,15 +100,14 @@ function makeRig(model: THREE.Group, clock: { value: number }) {
   const sideEngines = sideMounts.map(({ position, thrustDirection }) => makeEngine(
     deck, position, new THREE.Vector3(-thrustDirection, 0, 0), 0.085, 0xb0e5ff, 0.68, clock,
   ));
-  const driveEngine = makeEngine(deck, driveMount, new THREE.Vector3(0, 0, 1), 0.19, 0xffa76a, 1.95, clock);
 
-  return { rig, deck, animateRider: createRiderAnimation(rider), liftEngines, sideEngines, driveEngine };
+  return { rig, deck, animateRider: createRiderAnimation(rider), liftEngines, sideEngines };
 }
 
 export async function createScene(viewport: HTMLElement, terrain: Terrain) {
   const { scene: model } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/hoverboard.glb`);
   const visualClock = { value: 0 };
-  const { rig, deck, animateRider, liftEngines, sideEngines, driveEngine } = makeRig(model, visualClock);
+  const { rig, deck, animateRider, liftEngines, sideEngines } = makeRig(model, visualClock);
   const { groundHeight, map } = terrain;
   const tuning = map.id === 'slopes';
   const haze = new THREE.Color(tuning ? 0x98b3c5 : 0xf0ad86);
@@ -276,9 +275,8 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     const forwardZ = -Math.cos(cameraHeading);
     const speedBlend = Math.min(speed / 39, 1);
 
-    liftEngines.forEach((engine, index) => engine(ride.liftPower[index]));
+    liftEngines.forEach((engine, index) => engine(ride.liftPower[index], ride.flightLevel > 0));
     sideEngines.forEach((engine, index) => engine(ride.sidePower[index]));
-    driveEngine(ride.drivePower, ride.boosting);
     const meanLift = ride.liftPower.reduce((sum, power) => sum + power, 0) / ride.liftPower.length;
     hoverWash.value.set(x, z, (1 - THREE.MathUtils.smoothstep(ride.clearance, 0.9, 3.2)) * meanLift * 0.8);
     wake.update(ride, deckRotation.multiplyQuaternions(rig.quaternion, deck.quaternion), meanLift, dt);
@@ -295,7 +293,7 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     const lookY = y + Math.min(3.5, Math.max(-3.8, (map.height(lookX, lookZ) - y) * 0.37));
     focus.set(lookX, THREE.MathUtils.lerp(focus.y, lookY, snap ? 1 : 1 - Math.exp(-11 * dt)), lookZ);
     camera.lookAt(focus);
-    const accelerationFov = ride.boosting ? 18 * THREE.MathUtils.smoothstep(acceleration, 1, 26) : 0;
+    const accelerationFov = 13 * ride.flightLevel * THREE.MathUtils.smoothstep(acceleration, 0, 13);
     const targetFov = 59 + speedBlend * 9 + accelerationFov;
     const fovResponse = targetFov > camera.fov ? 12 : 5;
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, snap ? 1 : 1 - Math.exp(-fovResponse * dt));

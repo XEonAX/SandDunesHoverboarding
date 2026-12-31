@@ -12,5 +12,3 @@ export const sideMounts = [
   { position: [-0.49, -0.29, 1.04], thrustDirection: 1 },
   { position: [0.49, -0.29, 1.04], thrustDirection: -1 },
 ] as const;
-
-export const driveMount = [0, -0.29, 1.37] as const;

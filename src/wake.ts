@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { driveMount } from './board';
+import { liftMounts } from './board';
 import type { RideState } from './physics';
 import type { Terrain } from './terrain';
 
@@ -63,13 +63,14 @@ export function createWake(scene: THREE.Scene, terrain: Terrain) {
   }));
   const dustColor = new THREE.Color(terrain.map.id === 'slopes' ? 0x9dc4d2 : 0xe2a178);
   const exhaustColor = new THREE.Color(0x78fff1);
-  const rear = new THREE.Vector3();
+  const nozzle = new THREE.Vector3();
+  const exhaust = new THREE.Vector3();
   const back = new THREE.Vector3();
   let dustBudget = 0;
   let exhaustBudget = 0;
   let nextGrain = 0;
 
-  function spawn(ride: RideState, spark: boolean) {
+  function spawn(ride: RideState, rotation: THREE.Quaternion, spark: boolean) {
     const grain = grains[nextGrain];
     nextGrain = (nextGrain + 1) % particleLimit;
     grain.spark = spark;
@@ -78,10 +79,12 @@ export function createWake(scene: THREE.Scene, terrain: Terrain) {
     const spreadX = Math.random() - 0.5;
     const spreadZ = Math.random() - 0.5;
     if (spark) {
-      grain.position.copy(rear).addScaledVector(back, 0.32 + Math.random() * 0.4);
+      const [mx, my, mz] = liftMounts[nextGrain % liftMounts.length];
+      nozzle.set(mx, my, mz).applyQuaternion(rotation).add(ride.position);
+      grain.position.copy(nozzle).addScaledVector(exhaust, 0.32 + Math.random() * 0.4);
       grain.position.x += spreadX * 0.24;
       grain.position.y += spreadZ * 0.22;
-      grain.velocity.copy(back).multiplyScalar(5 + Math.random() * 3);
+      grain.velocity.copy(exhaust).multiplyScalar(5 + Math.random() * 3);
       grain.velocity.x += spreadX * 1.3;
       grain.velocity.y += spreadZ * 1.3;
     } else {
@@ -96,17 +99,17 @@ export function createWake(scene: THREE.Scene, terrain: Terrain) {
   }
 
   function update(ride: RideState, rotation: THREE.Quaternion, meanLift: number, dt: number) {
-    back.set(0, 0, Math.sign(ride.drivePower) || 1).applyQuaternion(rotation);
-    rear.set(...driveMount).applyQuaternion(rotation).add(ride.position);
+    back.set(-ride.horizontalVelocity.x, 0, -ride.horizontalVelocity.z).normalize();
+    exhaust.set(0, -1, 0).applyQuaternion(rotation);
     const nearGround = 1 - THREE.MathUtils.smoothstep(ride.clearance, 1.2, 3.25);
     dustBudget += dt * nearGround * Math.min(34, 3 + ride.speed * 0.68 + meanLift * 21);
-    exhaustBudget += dt * (ride.boosting ? 66 : Math.max(0, ride.speed - 12) * Math.abs(ride.drivePower) * 0.8);
+    exhaustBudget += dt * ride.flightLevel * 66;
     while (dustBudget >= 1) {
-      spawn(ride, false);
+      spawn(ride, rotation, false);
       dustBudget--;
     }
     while (exhaustBudget >= 1) {
-      spawn(ride, true);
+      spawn(ride, rotation, true);
       exhaustBudget--;
     }
 
