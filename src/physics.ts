@@ -4,7 +4,7 @@ import { clearHull, inwardExhaustLimit, liftMounts } from './board';
 import type { Terrain, TerrainTile } from './terrain';
 
 export const fixedStep = 1 / 60;
-export const flightCapacity = 120_000;
+export const flightCapacity = 5_120_000;
 const gravity = 9.81;
 const horizontalDrag = 0.11;
 const verticalDrag = 0.08;
@@ -28,6 +28,12 @@ const gimbalStep = MathUtils.degToRad(900) * fixedStep;
 const maxJetAcceleration = 76;
 const coastTrimAcceleration = 19;
 const airTrimRate = 5.8;
+const stuntTurn = 2 * Math.PI;
+const stuntAlignment = Math.cos(MathUtils.degToRad(35));
+const stuntFollowThrough = 0.25;
+const stuntBaseEnergy = 20_000;
+const stuntChainBonus = 10_000;
+const stuntAxisBonus = 15_000;
 const inertia = { x: 73, y: 70, z: 39 };
 const worldUp = new Vector3(0, 1, 0);
 const boardRight = new Vector3(1, 0, 0);
@@ -139,7 +145,14 @@ export async function createPhysics(terrain: Terrain) {
   let airborne = false;
   let takeoffLean = 0;
   let pendingEnergy = 0;
-  let storedEnergy = flightCapacity;
+  let storedEnergy = flightCapacity/100;
+  const stuntAxes = [
+    { name: 'Backflip', reverseName: 'Front flip', axis: right, turn: 0, followThrough: 0, scored: false },
+    { name: 'Barrel roll', reverseName: 'Barrel roll', axis: forward, turn: 0, followThrough: 0, scored: false },
+    { name: 'Spin', reverseName: 'Spin', axis: up, turn: 0, followThrough: 0, scored: false },
+  ];
+  let stuntCombo: { name: string; turns: number; axes: number; energy: number } | undefined;
+  let landedStunt: { name: string; energy: number } | undefined;
   let slopeAngle = 0;
   let efficiency = 1;
 
@@ -208,6 +221,8 @@ export async function createPhysics(terrain: Terrain) {
     takeoffLean = 0;
     pendingEnergy = slopeAngle = 0;
     storedEnergy = flightCapacity;
+    stuntCombo = undefined;
+    landedStunt = undefined;
     efficiency = 1;
     forecastDrive.set(0, 0, 0);
     for (const jet of liftJets) {
@@ -258,10 +273,20 @@ export async function createPhysics(terrain: Terrain) {
     if (!airborne && clearance > 3.1) {
       airborne = true;
       takeoffLean = input.lean;
+      for (const axis of stuntAxes) {
+        axis.turn = axis.followThrough = 0;
+        axis.scored = false;
+      }
     }
     if (airborne && clearance < landingClearance && normalSpeed <= 0) {
       const landingQuality = MathUtils.smoothstep(alignment, 0, 1);
       storedEnergy = Math.min(flightCapacity, storedEnergy + pendingEnergy * landingQuality);
+      if (stuntCombo && alignment >= stuntAlignment) {
+        const energy = Math.min(stuntCombo.energy, flightCapacity - storedEnergy);
+        landedStunt = { name: stuntCombo.name, energy };
+        storedEnergy += energy;
+      }
+      stuntCombo = undefined;
       pendingEnergy = 0;
       airborne = false;
     }
@@ -557,6 +582,29 @@ export async function createPhysics(terrain: Terrain) {
     }, true);
     world.step();
 
+    if (airborne) {
+      const rates = body.angvel();
+      const commands = [airPitch, input.steer, manualYaw];
+      for (const [index, stunt] of stuntAxes.entries()) {
+        // Include the coast immediately after release, but exclude passive landing trim.
+        if (commands[index]) stunt.followThrough = stuntFollowThrough;
+        if (stunt.followThrough <= 0) continue;
+        stunt.followThrough -= fixedStep;
+        stunt.turn += stunt.axis.dot(rates) * fixedStep;
+        if (Math.abs(stunt.turn) >= stuntTurn) {
+          const direction = Math.sign(stunt.turn);
+          stunt.turn -= direction * stuntTurn;
+          const turns = (stuntCombo?.turns ?? 0) + 1;
+          const axes = (stuntCombo?.axes ?? 0) + Number(!stunt.scored);
+          const name = turns > 1 ? `${turns}-turn combo` : direction > 0 ? stunt.name : stunt.reverseName;
+          const energy = stuntBaseEnergy * turns + stuntChainBonus * turns * (turns - 1) / 2
+            + stuntAxisBonus * (axes - 1);
+          stuntCombo = { name, turns, axes, energy: Math.min(flightCapacity, energy) };
+          stunt.scored = true;
+        }
+      }
+    }
+
     const next = body.translation();
     const nextVelocity = body.linvel();
     acceleration = (Math.hypot(nextVelocity.x, nextVelocity.z) - speed) / fixedStep;
@@ -592,6 +640,8 @@ export async function createPhysics(terrain: Terrain) {
       flightLevel,
       boostLevel,
       flightEnergy: storedEnergy,
+      stuntCombo,
+      landedStunt,
       efficiency,
       slopeAngle,
       landing: {

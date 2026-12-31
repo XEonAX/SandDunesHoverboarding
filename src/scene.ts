@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -20,9 +21,9 @@ const arc = new THREE.MeshBasicMaterial({ color: 0x64f5ef });
 
 // Each point gives the radius, axial position and finish of the band leading to it.
 // Use flat faces and a single draw call per shell, shared across all four mounts.
-function turnedPart(profile: [number, number, number][], radiusScale = 1) {
+function turnedPart(profile: [number, number, number][], radiusScale = 1, segments = 20, sweep = Math.PI * 2) {
   const points = profile.map(([radius, y]) => new THREE.Vector2(radius * radiusScale, y));
-  const geometry = new THREE.LatheGeometry(points, 20).toNonIndexed();
+  const geometry = new THREE.LatheGeometry(points, segments, 0, sweep).toNonIndexed();
   const colors = new Float32Array(geometry.attributes.position.count * 3);
   const color = new THREE.Color();
   for (let face = 0; face < colors.length / 18; face++) {
@@ -107,7 +108,7 @@ function makeEngine(
   engine.add(exhaust);
   rig.add(engine);
 
-  return (power: number, powered: boolean, aim: THREE.Vector3) => {
+  function update(power: number, powered: boolean, aim: THREE.Vector3) {
     // Rotate around the trunnion, then cant the bell out from the deck.
     engine.rotation.set(Math.atan2(aim.z, aim.y), 0, -Math.asin(THREE.MathUtils.clamp(aim.x, -1, 1)));
     exhaust.visible = power > 0.001;
@@ -116,7 +117,18 @@ function makeEngine(
     exhaust.position.y = mouthOffset - 0.015 + plumeLength / 2;
     material.uniforms.tint.value.setHex(powered ? 0x50eefa : 0x62fcf3);
     material.uniforms.opacity.value = (0.38 + power * 0.35) * THREE.MathUtils.smoothstep(power, 0.001, 0.04);
-  };
+  }
+
+  const positionInCamera = new THREE.Vector3();
+  const directionInCamera = new THREE.Vector3();
+  const emitter = { position: positionInCamera, direction: directionInCamera };
+  function readEmitter(camera: THREE.Camera) {
+    rim.getWorldPosition(positionInCamera).applyMatrix4(camera.matrixWorldInverse);
+    directionInCamera.set(0, 1, 0).transformDirection(engine.matrixWorld)
+      .transformDirection(camera.matrixWorldInverse);
+    return emitter;
+  }
+  return { update, readEmitter };
 }
 
 function makeRig(model: THREE.Group, clock: { value: number }) {
@@ -145,20 +157,62 @@ function makeOriginBeacon(ground: number, beamLength: number) {
   beacon.name = 'Dunes origin beacon';
   beacon.position.y = ground;
 
-  const housing = new THREE.MeshStandardMaterial({ color: ink, roughness: 0.7, metalness: 0.3 });
-  const rim = new THREE.MeshStandardMaterial({ color: alloy, roughness: 0.45, metalness: 0.5 });
-  const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.2, 0.16, 12), housing);
-  plate.receiveShadow = true;
-  const inset = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.7, 0.055, 24), rim);
-  inset.position.y = 0.073;
-  const ring = new THREE.Mesh(new THREE.RingGeometry(1.39, 1.47, 48), arc);
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.103;
-  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.11, 24), arc);
-  lens.position.y = 0.108;
-  beacon.add(plate, inset, ring, lens);
+  // A buried foundation, recessed induction track and raised lens collar.
+  const bronze = 0x95684e, ceramic = 0xa99a86, graphite = 0x364051;
+  const casing = [turnedPart([
+    [2.68, -0.05, ink], [2.49, 0.052, bronze], [2.45, 0.067, ink],
+    [2.05, 0.067, graphite], [2.02, 0.088, alloy], [1.94, 0.088, bronze],
+    [1.91, 0.061, ink], [1.6, 0.061, ink], [1.56, 0.115, bronze],
+    [1.52, 0.115, ceramic], [1.5, 0.087, ink], [0.76, 0.087, graphite],
+    [0.7, 0.14, alloy], [0.58, 0.14, ink], [0.54, 0.18, bronze],
+    [0.45, 0.18, enamel], [0.42, 0.125, ink],
+  ], 1, 128)];
+  const lights: THREE.BufferGeometry[] = [new THREE.LatheGeometry([
+    new THREE.Vector2(0.43, 0.13), new THREE.Vector2(0.27, 0.159), new THREE.Vector2(0, 0.16),
+  ], 64)];
 
-  const geometry = new LineGeometry().setPositions([0, 0.16, 0, 0, 18, 0, 0, beamLength, 0]);
+  // Separate the ceramic shields with ribbed expansion joints. Batch the static
+  // parts by finish so the entire emitter only needs two surface draws.
+  const pitch = Math.PI / 4;
+  for (let i = 0; i < 8; i++) {
+    const angle = i * pitch;
+    casing.push(turnedPart([
+      [2.58, 0.01, ink], [2.44, 0.115, graphite], [2.39, 0.142, alloy],
+      [2.31, 0.158, ceramic], [2.13, 0.158, ceramic],
+      [2.08, 0.125, bronze], [2.06, 0.067, ink],
+    ], 1, 14, pitch - 0.19).rotateY(angle + 0.095));
+    casing.push(turnedPart([
+      [1.47, 0.087, ink], [1.43, 0.118, alloy], [1.23, 0.118, graphite],
+      [1.2, 0.107, bronze], [0.84, 0.107, ink], [0.81, 0.087, alloy],
+    ], 1, 14, pitch - 0.035).rotateY(angle + 0.0175));
+    for (let rib = -2; rib <= 2; rib++) {
+      casing.push(turnedPart([
+        [2.45, 0.06, ink], [2.38, 0.115, graphite],
+        [2.1, 0.115, rib === 0 ? bronze : alloy], [2.08, 0.06, ink],
+      ], 1, 1, 0.02).rotateY(angle + rib * 0.032 - 0.01));
+    }
+    // Paired dark fasteners on the removable shields.
+    for (const edge of [angle + 0.15, angle + pitch - 0.15]) {
+      casing.push(turnedPart([
+        [0.051, 0.157, ink], [0.041, 0.166, bronze], [0.028, 0.166, graphite], [0, 0.166, ink],
+      ], 1, 6).translate(0, 0, 2.24).rotateY(edge));
+    }
+    lights.push(new THREE.RingGeometry(0.98, 1.09, 1, 1, angle - 0.018, 0.036)
+      .rotateX(-Math.PI / 2).translate(0, 0.11, 0));
+    lights.push(new THREE.RingGeometry(1.71, 1.785, 16, 1, angle + 0.064, pitch - 0.128)
+      .rotateX(-Math.PI / 2).translate(0, 0.077, 0));
+  }
+  const chassis = new THREE.Mesh(mergeGeometries(casing), metal);
+  chassis.receiveShadow = true;
+  chassis.castShadow = true;
+  const lens = new THREE.Mesh(mergeGeometries(lights), new THREE.MeshBasicMaterial({ color: 0x56938d }));
+  const base = new THREE.Group();
+  base.scale.set(0.62, 0.58, 0.62);
+  base.add(chassis, lens);
+  beacon.add(base);
+
+  const lensHeight = 0.16 * base.scale.y;
+  const geometry = new LineGeometry().setPositions([0, lensHeight, 0, 0, 18, 0, 0, beamLength, 0]);
   const layers = [
     { color: 0x36d9ee, linewidth: 7, opacity: 0.24 },
     { color: 0xb8faff, linewidth: 2, opacity: 0.95 },
@@ -172,7 +226,7 @@ function makeOriginBeacon(ground: number, beamLength: number) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float beamHeight;')
         .replace('gl_FragColor = vec4( diffuseColor.rgb, alpha );',
-          'gl_FragColor = vec4( diffuseColor.rgb, alpha * smoothstep( 0.16, 18.0, beamHeight ) );');
+          `gl_FragColor = vec4( diffuseColor.rgb, alpha * smoothstep( ${lensHeight}, 18.0, beamHeight ) );`);
     };
     const beam = new Line2(geometry, material);
     beam.renderOrder = 3 + index;
@@ -218,7 +272,7 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
   const wake = createWake(scene, terrain);
 
   const hoverWash = { value: new THREE.Vector3() };
-  const terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
+  const terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: tuning ? 0.96 : 0.72 });
   const surfaceDetail = tuning ? `
     vec2 cell = ground / 4.0;
     vec2 pixel = max(vec2(0.001), fwidth(cell));
@@ -242,12 +296,35 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
   ` : `
     float drift = visualNoise(ground * 0.028);
     float flow = dot(ground, vec2(0.46, 1.0)) + 0.95 * sin(ground.x * 0.33 + drift * 3.0);
-    float ripple = flow * 6.2 + 0.50 * sin(ground.y * 1.8 + 5.0 * drift);
+    float ripple = flow * 7.6 + 2.6 * visualNoise(ground * 0.59) + 0.50 * sin(ground.y * 1.8 + 5.0 * drift);
     float fade = 1.0 - smoothstep(0.75, 2.4, fwidth(ripple));
-    float sandGrain = (visualNoise(ground * 22.0) - 0.5) * (1.0 - smoothstep(0.02, 0.10, max(fwidth(ground.x), fwidth(ground.y))));
-    float vane = sin(ripple) * 0.065 + sin(ripple * 2.0 - 0.5) * 0.019;
+    float footprint = max(fwidth(ground.x), fwidth(ground.y));
+    float sandGrain = (visualNoise(ground * 32.0) - 0.5) * (1.0 - smoothstep(0.012, 0.045, footprint));
+    float vane = fade * (sin(ripple) + 0.32 * sin(ripple * 2.0 - 0.5));
     float strata = 0.07 * sin(terrainPoint.y * 0.29 + 3.8 * drift + sin(ground.x * 0.028));
-    diffuseColor.rgb *= 1.0 + fade * vane + 0.14 * sandGrain + strata + (drift - 0.5) * 0.24;
+    diffuseColor.rgb *= 1.0 + 0.085 * vane + 0.32 * sandGrain + strata + (drift - 0.5) * 0.24;
+  `;
+  const sandHighlights = /* glsl */ `
+    vec3 eye = normalize(cameraPosition - terrainPoint);
+    vec3 dune = inverseTransformDirection(normal, viewMatrix);
+    vec3 facet = normalize(dune + vec3(0.46, 0.0, 1.0) * (0.075 * vane + 0.18 * sandGrain));
+    float sheen = pow(max(0.0, dot(reflect(-sandSun, facet), eye)), 15.0);
+    float rim = pow(1.0 - clamp(dot(dune, eye), 0.0, 1.0), 5.0);
+    vec3 skyTint = mix(vec3(0.19, 0.14, 0.35), vec3(0.08, 0.44, 0.53), drift);
+    reflectedLight.indirectSpecular += skyTint * rim * 0.55;
+
+    // Each mineral fleck has a fixed tilt. Only its brightness changes with the view.
+    vec2 bed = ground * 5.5;
+    float seed = visualHash(floor(bed));
+    float radius = length(fract(bed) - 0.25 - 0.5 * fract(seed * vec2(19.0, 31.0)));
+    float fleck = (1.0 - smoothstep(0.02, 0.16, radius)) * (1.0 - smoothstep(0.022, 0.053, footprint));
+    float flash = smoothstep(0.96, 1.0, cos(seed * 6.283 + dot(eye, vec3(7.0, 12.0, 4.0))));
+    // Direct diffuse already includes the rider's shadow and sun incidence.
+    float sunlight = reflectedLight.directDiffuse.r / max(0.001, diffuseColor.r);
+    reflectedLight.directSpecular += sunlight * (
+      vec3(1.65, 1.10, 0.63) * sheen +
+      vec3(2.4, 3.8, 4.8) * fleck * flash * (1.0 + 2.0 * sheen)
+    );
   `;
   terrainMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.hoverWash = hoverWash;
@@ -275,8 +352,14 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
         float wash = exp(-dot(washDelta, washDelta) * 0.68) * hoverWash.z;
         totalEmissiveRadiance += vec3(0.08, 0.31, 0.33) * wash;
       `);
+    if (!tuning) {
+      shader.uniforms.sandSun = { value: sunDirection };
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 sandSun;')
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${sandHighlights}`);
+    }
   };
-  const baseColor = new THREE.Color(tuning ? 0x405d73 : 0xc47d58);
+  const baseColor = new THREE.Color(tuning ? 0x405d73 : 0xe49658);
   const lowColor = new THREE.Color(tuning ? 0x293d50 : 0x8e4c54);
   const highColor = new THREE.Color(tuning ? 0x5f8190 : 0xedaa72);
   const color = new THREE.Color();
@@ -363,7 +446,7 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
       const { x, y, z, power } = ride.liftJets[index];
       // The plumes point opposite the solved force, even with the cosmetic deck lean.
       nozzleAim.set(-x, -y, -z).normalize().applyQuaternion(inverseDeckTilt);
-      engine(power, ride.flightLevel > 0 || ride.boostLevel > 0, nozzleAim);
+      engine.update(power, ride.flightLevel > 0 || ride.boostLevel > 0, nozzleAim);
     });
     const meanLift = ride.liftJets.reduce((sum, jet) => sum + jet.power, 0) / ride.liftJets.length;
     hoverWash.value.set(x, z, (1 - THREE.MathUtils.smoothstep(ride.clearance, 0.9, 3.2)) * meanLift * 0.8);
@@ -397,5 +480,6 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     renderer.render(scene, camera);
   }
 
-  return { addTerrain, render, snapCamera };
+  const readEmitters = () => liftEngines.map((engine) => engine.readEmitter(camera));
+  return { addTerrain, render, snapCamera, readEmitters };
 }

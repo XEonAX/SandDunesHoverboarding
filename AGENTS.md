@@ -1,4 +1,4 @@
-# Undulation agent guide
+# Sand Dunes agent guide
 
 - Start with [README.md](README.md) for controls, commands, and the source map.
 - When changing terrain, keep Three.js geometry, Rapier colliders, and `groundHeight` on the same triangulated surface. Sample shared edges in world coordinates so adjacent tiles agree.

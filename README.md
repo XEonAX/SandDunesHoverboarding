@@ -1,4 +1,4 @@
-# Undulation
+# Sand Dunes
 
 A browser-based 3D hoverboard game with four gimballed jets for drive, steering, and flight. Both maps stream terrain around the rider.
 
@@ -13,13 +13,19 @@ npm run dev
 
 Open the URL printed by Vite. Run `npm run build` to type-check and bundle into `dist/`. Run `npm run preview` to serve that build locally.
 
+## Publishing
+
+In the GitHub repository, set **Settings → Pages → Source** to **GitHub Actions** and set the custom domain to `dunes.aeonax.com`. Point its DNS CNAME at `<github-owner>.github.io` and enable **Enforce HTTPS** when GitHub makes it available. The workflow builds and publishes `dist/` on pushes to `main`. See the [GitHub Pages custom domain guide](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site).
+
+After the page loads, it sends a single request containing the page URL to `ping.aeonax.com` on non-loopback hosts.
+
 ## Maps
 
-- **Dunes**, the default map, starts in a low basin at the origin. A circular emitter marks the basin floor and sends up a beacon visible beyond the terrain draw distance when you have a clear line of sight. The dunes grow taller and broader with straight-line distance from the origin, and the average elevation rises gradually.
+- **Dunes**, the default map, starts in a low basin at the origin. Sunlight glides over wind ripples, and mineral flecks catch the light as the camera moves. A circular emitter marks the basin floor and sends up a beacon visible beyond the terrain draw distance when you have a clear line of sight. The dunes grow taller and broader with straight-line distance from the origin, and the average elevation rises gradually.
 - **Tuning slopes** starts on a flat deck facing straight 10°, 20°, and 35° descents, with flat sections between them, a long runout, and a 15° climb. The grid marks 4 m intervals, and the HUD shows the local slope angle.
 
-Use the **Map** selector to start a fresh run on either course. The tuning map is also available at `?map=slopes`. Press **R** to return to the selected map's start after a crash or anytime during a ride.
-The HUD shows horizontal and vertical speed, current height above ground, and the highest and lowest points of the run. In the air, the landing guide compares the deck with the slope at the projected touchdown. The projection uses current velocity, gravity, drag, and held forward drive. It updates as you fly.
+Open `?map=slopes` on the Vite development server to ride the tuning course. The published game opens on Dunes. Press **R** or use **Reset** to return to spawn.
+The HUD shows horizontal speed and boost charge. In the air, the landing guide compares the deck with the slope at the projected touchdown. The projection uses current velocity, gravity, drag, and held forward drive. Open the **Ride guide** to pause and see controls, distance, vertical speed, and the highest and lowest points of the run.
 
 ## Controls
 
@@ -32,7 +38,7 @@ The HUD shows horizontal and vertical speed, current height above ground, and th
 | Shift + drive, brake, or lift | Boost aligned thrust or brake harder | Boost lift or forward drive carried off a crest when aligned with travel |
 | R | Reset to spawn | Reset to spawn |
 
-The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Lift** or **Boost** with another finger. Each run starts with a full reserve. Recover energy on landing to refill it.
+The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Lift** or **Boost** with another finger. Recover energy in the flare or land a stunt to recharge.
 
 ## How the board rides
 
@@ -42,6 +48,7 @@ The arrow keys mirror WASD. On touch, use the arrow buttons and hold **Lift** or
 - Powered lift pushes along the board's up axis. Pitch or bank to direct that thrust. Space spends reserve on airflow and positive work, even at low speed. Releasing Space ramps the power down. With an empty reserve the board coasts under gravity.
 - Boost draws from the same reserve as Space. Shift reinforces thrust in the direction of travel when the combined drive, brake, and lift input points that way. If the input opposes travel, the boost acts as stronger braking. Boost has lower airflow and conversion losses than lift. A sideways input or Shift alone spends no charge.
 - The striped meter previews energy recovered from the braking work of the landing flare. Touching down with the deck parallel to the slope banks the most energy, up to the reserve capacity shown in the HUD. Powered lift draws from the reserve and cannot charge it. Landing recovery returns a fraction of the braking work.
+- Complete full flips, barrel rolls, or yaw spins in one jump and land within 35° of parallel to the slope to bank stunt energy. The first rotation earns 20 kJ, each successive rotation earns 10 kJ more than the last, and each additional axis adds a 15 kJ bonus. The HUD shows the potential reward in the air and what actually fit in the reserve on landing.
 - The rider leans into acceleration and turns, braces when braking, and tucks during powered lift. These poses follow the board's physical motion.
 
 ## Editing the rider and board
@@ -66,8 +73,9 @@ Save model updates with both the Blender project and the exported `public/models
 | `src/physics.ts` | Rapier rigid body, engine forces, terrain contact, and energy recovery |
 | `src/scene.ts` | Three.js chase camera, rider, terrain shading, and sky |
 | `src/rider.ts` | Rider poses and animation blending |
+| `src/audio.ts` | Procedural jet, wind, boost, and landing sounds |
 | `src/main.ts` | Input, telemetry, and the fixed 60 Hz game loop |
 
-Audio is deferred. The game runs entirely in the browser.
+Sound starts with the first ride input. Each nozzle has a spatial sound that brightens when the exhaust points at the chase camera. Wind follows airspeed through climbs, dives, and coasting. Use **Sound** in the top bar to mute or unmute it. The game remembers your choice.
 
 [Rapier JavaScript guide](https://rapier.rs/docs/user_guides/javascript/getting_started_js/) · [Vite guide](https://vite.dev/guide/)

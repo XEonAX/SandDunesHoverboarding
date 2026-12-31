@@ -3,8 +3,43 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#30252e" />
-    <title>Undulation</title>
+    <meta name="theme-color" content="#171c2d" />
+    <meta name="description" content="Ride a sci-fi hoverboard across an endless desert. Carve shimmering dunes, land aerial combos, and turn your landings into boost in this free browser game." />
+    <link rel="canonical" href="https://dunes.aeonax.com/" />
+    <link rel="icon" type="image/png" href="/icons/dunes.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/dunes-touch.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sand Dunes" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="Sand Dunes — Sci-fi hoverboard game" />
+    <meta property="og:description" content="Carve shimmering dunes, land aerial combos, and turn your landings into boost." />
+    <meta property="og:url" content="https://dunes.aeonax.com/" />
+    <meta property="og:image" content="https://dunes.aeonax.com/social.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A hoverboard rider above glowing dunes at sunset in Sand Dunes." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Sand Dunes — Sci-fi hoverboard game" />
+    <meta name="twitter:description" content="Carve shimmering dunes, land aerial combos, and turn your landings into boost." />
+    <meta name="twitter:image" content="https://dunes.aeonax.com/social.jpg" />
+    <meta name="twitter:image:alt" content="A hoverboard rider above glowing dunes at sunset in Sand Dunes." />
+    <title>Sand Dunes — Sci-fi hoverboard game</title>
+    <script>
+      window.addEventListener("load", () => {
+        const location = window.location;
+        if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return;
+        try {
+          fetch(`https://ping.aeonax.com/${location}`, {
+            mode: "no-cors",
+            referrerPolicy: "unsafe-url",
+          }).catch(() => {
+            // Silently fail if the ping endpoint is unavailable.
+          });
+        } catch {
+          // Silently fail.
+        }
+      }, { once: true });
+    </script>
   </head>
   <body>
     <main class="ride">
@@ -12,60 +47,56 @@
 
       <header class="topbar">
         <div class="identity">
-          <span class="mark" aria-hidden="true">∿</span>
-          <h1>Undulation</h1>
+          <img class="mark" src="/icons/dunes.png" width="44" height="44" alt="" />
+          <h1>Sand Dunes</h1>
         </div>
-        <select id="map" class="map-select" aria-label="Map">
-          <option value="dunes">Dunes</option>
-          <option value="slopes">Tuning slopes</option>
-        </select>
+        <div class="ride-settings">
+          <button id="sound" class="sound-toggle" type="button" aria-label="Sound" aria-pressed="true" title="Sound" disabled><span class="sound-icon" aria-hidden="true"></span></button>
+          <button id="reset" type="button" aria-label="Reset" title="Reset ride" disabled><span aria-hidden="true">↻</span></button>
+          <button id="guide" type="button" aria-label="Ride guide" aria-haspopup="dialog" title="Ride guide" disabled><span aria-hidden="true">?</span></button>
+        </div>
       </header>
 
-      <p id="loading" class="loading" role="status">Loading terrain and rider…</p>
+      <div id="loading" class="loading">
+        <p id="load-status" role="status">Loading terrain and rider…</p>
+        <button id="retry" type="button" hidden>Reload game</button>
+      </div>
+      <noscript>
+        <style>#loading, .ride-settings { display: none; }</style>
+        <p class="loading">Enable JavaScript to play Sand Dunes.</p>
+      </noscript>
 
-      <aside id="telemetry" class="telemetry" aria-label="Ride telemetry" hidden>
-        <div class="speed">
+      <aside id="telemetry" class="telemetry" aria-label="Ride HUD" hidden>
+        <div class="speed" aria-label="Horizontal speed">
           <span class="speed-value" id="speed">0</span>
-          <span class="unit">km/h horizontal</span>
+          <span class="unit">km/h</span>
         </div>
-        <div class="ride-stats">
-          <span id="vertical-speed"></span>
-          <span id="efficiency">100% thrust</span>
-          <span><span id="distance">0 m</span> traveled</span>
-          <span id="height"></span>
-          <span id="height-range"></span>
-          <span id="slope" hidden>0° slope</span>
-          <span id="energy" class="energy"></span>
+        <div class="boost-gauge">
+          <div class="boost-label"><span>Boost</span><span id="reserve-percent">0%</span></div>
           <div id="flight-meter" class="flight-meter" role="meter" aria-label="Thruster energy reserve" aria-valuemin="0" aria-valuenow="0">
             <span class="flight-banked" aria-hidden="true"></span>
             <span class="flight-pending" aria-hidden="true"></span>
           </div>
-          <span id="flare-charge" class="flare-charge" hidden></span>
-          <span id="flight-level" class="energy" hidden></span>
+          <span id="flight-level" class="boost-state"></span>
         </div>
       </aside>
 
       <aside id="landing" class="landing" aria-label="Landing guide" hidden>
-        <div id="landing-details" class="landing-details" hidden>
-          <p id="landing-projection" class="landing-projection"></p>
-          <div class="landing-readout">
-            <span id="landing-angle"></span>
-            <span id="landing-quality"></span>
-          </div>
-          <meter id="landing-meter" min="0" max="1" optimum="1" value="1" aria-label="Landing recovery"></meter>
-          <p id="landing-trim" class="landing-trim" hidden></p>
+        <div class="landing-readout">
+          <span>Landing</span>
+          <span id="landing-quality"></span>
         </div>
+        <meter id="landing-meter" min="0" max="1" optimum="1" value="1" aria-label="Landing recovery"></meter>
+        <p id="landing-trim" class="landing-trim"></p>
       </aside>
 
-      <footer class="controls" aria-label="Controls">
-        <div class="keyboard-controls">
-          <div><kbd>W</kbd> <kbd>S</kbd> <span id="lean-guide">Drive / brake / reverse</span></div>
-          <div><kbd>A</kbd> <kbd>D</kbd> <span id="steer-guide">Carve</span></div>
-          <div><kbd>Q</kbd> <kbd>E</kbd> <span>Yaw</span></div>
-          <div><kbd>Space</kbd> <span>Powered lift</span></div>
-          <div><kbd>Shift</kbd> <span>Boost thrust</span></div>
-          <div><kbd>R</kbd> <span>Reset</span></div>
-        </div>
+      <div id="ride-events" class="ride-events" hidden>
+        <span id="stunt-combo" class="ride-event" hidden></span>
+        <span id="stunt-reward" class="ride-event" role="status"></span>
+      </div>
+
+      <footer class="controls" aria-label="Controls" hidden>
+        <div id="ride-hint" class="ride-hint"><kbd>W</kbd> Start riding</div>
         <div class="touch-controls">
           <div class="touch-group">
             <button type="button" data-key="ArrowLeft" aria-label="Lean left">←</button>
@@ -81,6 +112,42 @@
           </div>
         </div>
       </footer>
+
+      <dialog id="ride-guide" class="ride-guide" aria-labelledby="guide-title">
+        <header>
+          <h2 id="guide-title">Ride guide</h2>
+          <form method="dialog"><button type="submit" autofocus>Resume</button></form>
+        </header>
+        <div class="guide-content">
+          <section aria-labelledby="controls-title">
+            <h3 id="controls-title">Controls</h3>
+            <p class="touch-help">Hold the arrows to drive or turn. Use Lift or Boost with a second finger.</p>
+            <dl>
+              <dt>Drive, brake &amp; reverse</dt><dd><kbd>W</kbd> <kbd>S</kbd></dd>
+              <dt>Carve / roll</dt><dd><kbd>A</kbd> <kbd>D</kbd></dd>
+              <dt>Pitch in the air</dt><dd><kbd>W</kbd> <kbd>S</kbd></dd>
+              <dt>Spin</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd>
+              <dt>Lift</dt><dd><kbd>Space</kbd></dd>
+              <dt>Boost</dt><dd><kbd>Shift</kbd></dd>
+              <dt>Reset</dt><dd><kbd>R</kbd></dd>
+            </dl>
+            <p>Release drive after takeoff, then press it again to pitch. Land full rotations to recharge boost.</p>
+          </section>
+          <section aria-labelledby="stats-title">
+            <h3 id="stats-title">Ride stats</h3>
+            <dl>
+              <dt>Distance</dt><dd id="distance">0 m</dd>
+              <dt>Altitude</dt><dd id="height">0 m</dd>
+              <dt>Highest</dt><dd id="height-high">0 m</dd>
+              <dt>Lowest</dt><dd id="height-low">0 m</dd>
+              <dt>Vertical speed</dt><dd id="vertical-speed">0 km/h</dd>
+              <dt>Thrust efficiency</dt><dd id="efficiency">100%</dd>
+              <dt>Energy</dt><dd id="energy"></dd>
+              <dt id="slope-title" hidden>Slope</dt><dd id="slope" hidden></dd>
+            </dl>
+          </section>
+        </div>
+      </dialog>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

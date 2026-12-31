@@ -1,5 +1,6 @@
 import './style.css';
 import { Quaternion, Vector3 } from 'three';
+import { createRideAudio } from './audio';
 import { clearHull, liftMounts } from './board';
 import { selectMap } from './maps';
 import { flightCapacity, createPhysics, fixedStep } from './physics';
@@ -8,28 +9,36 @@ import { createTerrain, createTileStream } from './terrain';
 
 const viewport = document.querySelector<HTMLElement>('#viewport')!;
 const loading = document.querySelector<HTMLElement>('#loading')!;
+const loadStatus = document.querySelector<HTMLElement>('#load-status')!;
+const retry = document.querySelector<HTMLButtonElement>('#retry')!;
+const controls = document.querySelector<HTMLElement>('.controls')!;
 const telemetry = document.querySelector<HTMLElement>('#telemetry')!;
+const speedGauge = document.querySelector<HTMLElement>('.speed')!;
 const speedLabel = document.querySelector<HTMLElement>('#speed')!;
 const verticalSpeedLabel = document.querySelector<HTMLElement>('#vertical-speed')!;
 const distanceLabel = document.querySelector<HTMLElement>('#distance')!;
 const heightLabel = document.querySelector<HTMLElement>('#height')!;
-const heightRangeLabel = document.querySelector<HTMLElement>('#height-range')!;
+const highestLabel = document.querySelector<HTMLElement>('#height-high')!;
+const lowestLabel = document.querySelector<HTMLElement>('#height-low')!;
 const efficiencyLabel = document.querySelector<HTMLElement>('#efficiency')!;
 const energyLabel = document.querySelector<HTMLElement>('#energy')!;
 const flightMeter = document.querySelector<HTMLElement>('#flight-meter')!;
+const reservePercent = document.querySelector<HTMLElement>('#reserve-percent')!;
 const flightLevelLabel = document.querySelector<HTMLElement>('#flight-level')!;
+const rideEvents = document.querySelector<HTMLElement>('#ride-events')!;
+const stuntCombo = document.querySelector<HTMLElement>('#stunt-combo')!;
+const stuntReward = document.querySelector<HTMLElement>('#stunt-reward')!;
 const slopeLabel = document.querySelector<HTMLElement>('#slope')!;
-const mapSelect = document.querySelector<HTMLSelectElement>('#map')!;
+const slopeTitle = document.querySelector<HTMLElement>('#slope-title')!;
+const soundToggle = document.querySelector<HTMLButtonElement>('#sound')!;
+const resetButton = document.querySelector<HTMLButtonElement>('#reset')!;
+const guideButton = document.querySelector<HTMLButtonElement>('#guide')!;
+const guideDialog = document.querySelector<HTMLDialogElement>('#ride-guide')!;
+const rideHint = document.querySelector<HTMLElement>('#ride-hint')!;
 const landingGuide = document.querySelector<HTMLElement>('#landing')!;
-const landingDetails = document.querySelector<HTMLElement>('#landing-details')!;
-const landingProjection = document.querySelector<HTMLElement>('#landing-projection')!;
-const landingAngleLabel = document.querySelector<HTMLElement>('#landing-angle')!;
 const landingQualityLabel = document.querySelector<HTMLElement>('#landing-quality')!;
 const landingMeter = document.querySelector<HTMLMeterElement>('#landing-meter')!;
 const landingTrim = document.querySelector<HTMLElement>('#landing-trim')!;
-const flareCharge = document.querySelector<HTMLElement>('#flare-charge')!;
-const leanGuide = document.querySelector<HTMLElement>('#lean-guide')!;
-const steerGuide = document.querySelector<HTMLElement>('#steer-guide')!;
 const capacityKj = flightCapacity / 1000;
 const heightFormat = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 flightMeter.setAttribute('aria-valuemax', String(capacityKj));
@@ -39,15 +48,8 @@ function formatCharge(joules: number) {
 }
 
 const capacityLabel = formatCharge(flightCapacity);
-const mapUrl = new URL(window.location.href);
-const map = selectMap(mapUrl.searchParams.get('map'));
+const map = selectMap(import.meta.env.DEV ? new URLSearchParams(window.location.search).get('map') : null);
 document.documentElement.dataset.map = map.id;
-mapSelect.value = map.id;
-mapSelect.addEventListener('change', () => {
-  if (mapSelect.value === 'dunes') mapUrl.searchParams.delete('map');
-  else mapUrl.searchParams.set('map', mapSelect.value);
-  window.location.assign(mapUrl);
-});
 
 async function start() {
   const terrain = createTerrain(map);
@@ -88,12 +90,38 @@ async function start() {
   const gimbalAxis = new Vector3();
   const keyboard = new Set<string>();
   const pointers = new Map<number, string>();
+  const audio = createRideAudio();
+  let muted = false;
+  try {
+    muted = localStorage.getItem('undulation.muted') === 'true';
+  } catch {
+    // Sound still works when persistent storage is unavailable.
+  }
+  function updateSoundToggle() {
+    audio.setMuted(muted);
+    soundToggle.setAttribute('aria-pressed', String(!muted));
+    soundToggle.title = muted ? 'Unmute sound' : 'Mute sound';
+  }
+  updateSoundToggle();
+  soundToggle.disabled = false;
+  soundToggle.addEventListener('click', () => {
+    muted = !muted;
+    updateSoundToggle();
+    if (!muted) audio.unlock();
+    try {
+      localStorage.setItem('undulation.muted', String(muted));
+    } catch {
+      // The toggle remains available for this ride.
+    }
+  });
   let accumulator = 0;
   let previousTime = performance.now();
   let currentRide = physics.read();
   let previousRide = currentRide;
   let lowestHeight = 0;
   let highestHeight = 0;
+  let lastStunt = currentRide.landedStunt;
+  let stuntUntil = 0;
 
   function snapRide() {
     previousRide = currentRide;
@@ -107,22 +135,40 @@ async function start() {
     keyboard.clear();
     pointers.clear();
     physics.reset();
+    audio.reset();
     currentRide = physics.read();
+    lastStunt = undefined;
+    stuntCombo.hidden = true;
+    stuntReward.textContent = '';
+    stuntUntil = 0;
     snapRide();
     accumulator = 0;
   }
 
+  resetButton.addEventListener('click', reset);
+  resetButton.disabled = false;
+  guideButton.disabled = false;
+  guideButton.addEventListener('click', () => {
+    keyboard.clear();
+    pointers.clear();
+    accumulator = 0;
+    guideDialog.showModal();
+    audio.setMuted(true);
+  });
+  guideDialog.addEventListener('close', () => audio.setMuted(muted));
+
   window.addEventListener('keydown', (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (guideDialog.open || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.code === 'KeyR') {
       event.preventDefault();
       if (!event.repeat) reset();
       return;
     }
-    if (event.target instanceof HTMLSelectElement) return;
     if (!rideKeys.has(event.code)) return;
     if (event.code === 'Space' && event.target instanceof HTMLButtonElement) return;
     event.preventDefault();
+    if (!event.repeat && !muted) audio.unlock();
+    rideHint.hidden = true;
     keyboard.add(event.code);
   });
 
@@ -136,6 +182,7 @@ async function start() {
     button.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
+      if (!muted) audio.unlock();
       button.setPointerCapture(event.pointerId);
       const key = button.dataset.key!;
       pointers.set(event.pointerId, key);
@@ -144,6 +191,11 @@ async function start() {
   }
 
   function frame(time: number) {
+    if (guideDialog.open) {
+      previousTime = time;
+      requestAnimationFrame(frame);
+      return;
+    }
     // Limit catch-up work after a slow frame or a backgrounded tab.
     const dt = Math.min(Math.max(0, (time - previousTime) / 1000), 0.1);
     previousTime = time;
@@ -169,6 +221,18 @@ async function start() {
       accumulator -= fixedStep;
     }
 
+    const stunt = currentRide.landedStunt;
+    if (stunt && stunt !== lastStunt) {
+      lastStunt = stunt;
+      stuntUntil = time + 2800;
+      stuntReward.textContent = stunt.energy > 0
+        ? `${stunt.name} landed · +${formatCharge(stunt.energy)}`
+        : `${stunt.name} landed · Reserve full`;
+      audio.playStunt();
+    } else if (time >= stuntUntil && stuntReward.textContent) {
+      stuntReward.textContent = '';
+    }
+
     // Display a pose between the last two physics steps at the screen's refresh rate.
     const alpha = accumulator / fixedStep;
     const lerp = (from: number, to: number) => from + (to - from) * alpha;
@@ -177,7 +241,7 @@ async function start() {
     const to = currentRide.rotation;
     fromRotation.set(from.x, from.y, from.z, from.w);
     toRotation.set(to.x, to.y, to.z, to.w);
-    scene.render({
+    const renderedRide = {
       ...currentRide,
       position: {
         x: lerp(previousRide.position.x, currentRide.position.x),
@@ -190,6 +254,7 @@ async function start() {
         z: lerp(previousRide.horizontalVelocity.z, currentRide.horizontalVelocity.z),
       },
       speed: lerp(previousRide.speed, currentRide.speed),
+      verticalSpeed: lerp(previousRide.verticalSpeed, currentRide.verticalSpeed),
       acceleration: lerp(previousRide.acceleration, currentRide.acceleration),
       forwardAcceleration: lerp(previousRide.forwardAcceleration, currentRide.forwardAcceleration),
       flightLevel: lerp(previousRide.flightLevel, currentRide.flightLevel),
@@ -208,43 +273,49 @@ async function start() {
           power: lerp(previous.power, jet.power),
         };
       }),
-    }, dt);
+    };
+    scene.render(renderedRide, dt);
+    audio.update(renderedRide, dt, scene.readEmitters);
 
     const speed = Math.round(currentRide.speed * 3.6).toString();
     const distance = currentRide.distance >= 1000
       ? `${(currentRide.distance / 1000).toFixed(2)} km`
       : `${Math.floor(currentRide.distance)} m`;
-    if (speedLabel.textContent !== speed) speedLabel.textContent = speed;
+    if (speedLabel.textContent !== speed) {
+      speedLabel.textContent = speed;
+      speedGauge.style.setProperty('--arc', `${Math.min(270, Number(speed) * 1.35)}deg`);
+    }
     const verticalSpeed = Math.round(currentRide.verticalSpeed * 3.6);
     const verticalText = verticalSpeed === 0
-      ? '0 km/h vertical'
-      : `${verticalSpeed > 0 ? 'Climbing' : 'Falling'} · ${Math.abs(verticalSpeed)} km/h`;
+      ? '0 km/h'
+      : `${verticalSpeed > 0 ? '+' : '−'}${Math.abs(verticalSpeed)} km/h`;
     if (verticalSpeedLabel.textContent !== verticalText) verticalSpeedLabel.textContent = verticalText;
     if (distanceLabel.textContent !== distance) distanceLabel.textContent = distance;
-    const height = `${heightFormat.format(Math.max(0, clearance))} m above ground`;
+    const height = `${heightFormat.format(Math.max(0, clearance))} m`;
     if (heightLabel.textContent !== height) heightLabel.textContent = height;
-    const heightRange = `High ${heightFormat.format(highestHeight)} m · Low ${heightFormat.format(lowestHeight)} m`;
-    if (heightRangeLabel.textContent !== heightRange) heightRangeLabel.textContent = heightRange;
-    const efficiency = `${Math.round(currentRide.efficiency * 100)}% thrust`;
+    const high = `${heightFormat.format(highestHeight)} m`;
+    const low = `${heightFormat.format(lowestHeight)} m`;
+    if (highestLabel.textContent !== high) highestLabel.textContent = high;
+    if (lowestLabel.textContent !== low) lowestLabel.textContent = low;
+    const efficiency = `${Math.round(currentRide.efficiency * 100)}%`;
     const landing = currentRide.landing;
-    const leanHint = landing.airborne ? 'Pitch' : 'Drive / brake / reverse';
-    const steerHint = landing.airborne ? 'Bank' : 'Carve';
-    if (leanGuide.textContent !== leanHint) leanGuide.textContent = leanHint;
-    if (steerGuide.textContent !== steerHint) steerGuide.textContent = steerHint;
     const stored = currentRide.flightEnergy;
     const pending = landing.pendingEnergy;
     const totalKj = ((stored + pending) / 1000).toFixed(1);
-    const energy = `Reserve · ${formatCharge(stored + pending)} / ${capacityLabel}`;
+    const energy = `${formatCharge(stored)} / ${capacityLabel}`;
+    const percent = `${Math.round(stored / flightCapacity * 100)}%`;
     const storedFill = `${(stored / flightCapacity * 100).toFixed(2)}%`;
     const pendingFill = `${(pending / flightCapacity * 100).toFixed(2)}%`;
     const pendingAmount = pending < 1000 ? `${Math.round(pending)} J` : formatCharge(pending);
     const pendingText = `${pendingAmount} pending`;
     const valueText = `${formatCharge(stored)} stored${pending > 0 ? `, ${pendingText}` : ''}`;
-    const flightStatus = currentRide.boostLevel > 0 ? `Boost · ${Math.round(currentRide.boostLevel * 100)}%`
-      : currentRide.flightLevel > 0 ? `Lift · ${Math.round(currentRide.flightLevel * 100)}%` : '';
+    const flightStatus = currentRide.boostLevel > 0 ? 'Boosting'
+      : currentRide.flightLevel > 0 ? 'Lifting' : pending > 0 ? 'Recovering charge' : '';
+    if (reservePercent.textContent !== percent) reservePercent.textContent = percent;
+    telemetry.classList.toggle('boosting', flightStatus === 'Boosting');
     if (efficiencyLabel.textContent !== efficiency) efficiencyLabel.textContent = efficiency;
     if (showSlope) {
-      const slope = `${Math.round(currentRide.slopeAngle)}° slope`;
+      const slope = `${Math.round(currentRide.slopeAngle)}°`;
       if (slopeLabel.textContent !== slope) slopeLabel.textContent = slope;
     }
     if (energyLabel.textContent !== energy) energyLabel.textContent = energy;
@@ -252,32 +323,25 @@ async function start() {
     if (flightMeter.style.getPropertyValue('--pending-fill') !== pendingFill) flightMeter.style.setProperty('--pending-fill', pendingFill);
     if (flightMeter.getAttribute('aria-valuenow') !== totalKj) flightMeter.setAttribute('aria-valuenow', totalKj);
     if (flightMeter.getAttribute('aria-valuetext') !== valueText) flightMeter.setAttribute('aria-valuetext', valueText);
-    if (flareCharge.textContent !== pendingText) flareCharge.textContent = pendingText;
-    flareCharge.hidden = pending === 0;
     if (flightLevelLabel.textContent !== flightStatus) flightLevelLabel.textContent = flightStatus;
-    flightLevelLabel.hidden = flightStatus === '';
 
-    landingGuide.classList.toggle('in-flight', landing.airborne);
-    landingDetails.hidden = !landing.airborne;
+    const combo = currentRide.stuntCombo;
+    const comboText = combo ? `${combo.name} · ${formatCharge(combo.energy)} on landing` : '';
+    if (stuntCombo.textContent !== comboText) stuntCombo.textContent = comboText;
+    stuntCombo.hidden = !combo;
+
+    landingGuide.hidden = !landing.airborne;
     if (landing.airborne) {
-      const forecast = landing.forecast;
-      const projection = forecast ? `Projected touchdown · ${Math.round(Math.hypot(
-        forecast.x - currentRide.position.x, forecast.z - currentRide.position.z,
-      ))} m ahead` : 'Slope below';
-      const angle = `${Math.round(landing.angle)}° off slope`;
-      const quality = `${Math.round(landing.quality * 100)}% recovery`;
+      const quality = `${Math.round(landing.quality * 100)}%`;
       const pitch = Math.round(landing.pitchAdjustment);
       const roll = Math.round(landing.rollAdjustment);
       const trim = [
         Math.abs(pitch) >= 3 ? `Nose ${pitch > 0 ? 'up' : 'down'} ${Math.abs(pitch)}°` : '',
         Math.abs(roll) >= 3 ? `Roll ${roll > 0 ? 'right' : 'left'} ${Math.abs(roll)}°` : '',
-      ].filter(Boolean).join(' · ');
-      if (landingProjection.textContent !== projection) landingProjection.textContent = projection;
-      if (landingAngleLabel.textContent !== angle) landingAngleLabel.textContent = angle;
+      ].filter(Boolean).join(' · ') || 'Aligned';
       if (landingQualityLabel.textContent !== quality) landingQualityLabel.textContent = quality;
       if (landingMeter.value !== landing.quality) landingMeter.value = landing.quality;
       if (landingTrim.textContent !== trim) landingTrim.textContent = trim;
-      landingTrim.hidden = trim === '';
     }
     requestAnimationFrame(frame);
   }
@@ -286,13 +350,17 @@ async function start() {
   scene.render(currentRide, 0);
   previousTime = performance.now();
   loading.hidden = true;
+  controls.hidden = false;
   telemetry.hidden = false;
-  landingGuide.hidden = false;
+  rideEvents.hidden = false;
   slopeLabel.hidden = !showSlope;
+  slopeTitle.hidden = !showSlope;
   requestAnimationFrame(frame);
 }
 
 start().catch((error: unknown) => {
-  loading.textContent = 'The ride could not start. Reload to try again.';
+  loadStatus.textContent = 'The ride could not start.';
+  retry.hidden = false;
+  retry.addEventListener('click', () => window.location.reload(), { once: true });
   console.error(error);
 });
