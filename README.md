@@ -15,7 +15,7 @@ Open the URL printed by Vite. Run `npm run build` to type-check and bundle into 
 
 ## Maps
 
-- **Dunes** is the original rolling terrain and the default map.
+- **Dunes**, the default map, starts in a low basin at the origin. The dunes grow taller and broader with straight-line distance from the origin, and the average elevation rises gradually.
 - **Tuning slopes** starts on a flat deck facing straight 10°, 20°, and 35° descents, with flat sections between them, a long runout, and a 15° climb. The grid marks 4 m intervals, and the HUD shows the local slope angle.
 
 Use the **Map** selector to start a fresh run on either course. The tuning map is also available at `?map=slopes`. Press **R** to return to the selected map's start after a crash or anytime during a ride.
