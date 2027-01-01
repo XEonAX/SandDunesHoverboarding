@@ -9,7 +9,7 @@ import { makeSky, valueNoise } from './atmosphere';
 import { liftMounts } from './board';
 import { createRiderAnimation } from './rider';
 import type { Terrain, TerrainTile } from './terrain';
-import { createWake } from './wake';
+import { createWake, type NozzleEffects } from './wake';
 
 const sunDirection = new THREE.Vector3(-0.45, 0.19, -0.87).normalize();
 const turbineRadiusScale = 2 / 3;
@@ -18,6 +18,7 @@ const mouthOffset = 0.235;
 const ink = 0x142136, alloy = 0x728395, enamel = 0xfff1cb, ember = 0xf3471c, gold = 0xffaa22;
 const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.37, metalness: 0.26 });
 const arc = new THREE.MeshBasicMaterial({ color: 0x64f5ef });
+const ignitionWhite = new THREE.Color(0xf2fffe);
 
 // Each point gives the radius, axial position and finish of the band leading to it.
 // Use flat faces and a single draw call per shell, shared across all four mounts.
@@ -107,28 +108,31 @@ function makeEngine(
   const exhaust = new THREE.Mesh(exhaustGeometry, material);
   engine.add(exhaust);
   rig.add(engine);
+  const nozzle: NozzleEffects = {
+    position: new THREE.Vector3(),
+    direction: new THREE.Vector3(),
+    power: 0,
+    ground: new THREE.Vector3(),
+    groundStrength: 0,
+  };
 
-  function update(power: number, powered: boolean, aim: THREE.Vector3) {
+  function update(power: number, powered: boolean, aim: THREE.Vector3, ignition: number) {
     // Rotate around the trunnion, then cant the bell out from the deck.
     engine.rotation.set(Math.atan2(aim.z, aim.y), 0, -Math.asin(THREE.MathUtils.clamp(aim.x, -1, 1)));
+    nozzle.power = power;
     exhaust.visible = power > 0.001;
-    const plumeLength = 1.05 * power ** 0.42 * (powered ? 1.4 : 1);
-    exhaust.scale.y = plumeLength;
+    const plumeLength = 1.05 * power ** 0.42 * ((powered ? 1.4 : 1) + ignition * 0.85);
+    exhaust.scale.set(1 + ignition * 0.28, plumeLength, 1 + ignition * 0.28);
     exhaust.position.y = mouthOffset - 0.015 + plumeLength / 2;
     material.uniforms.tint.value.setHex(powered ? 0x50eefa : 0x62fcf3);
-    material.uniforms.opacity.value = (0.38 + power * 0.35) * THREE.MathUtils.smoothstep(power, 0.001, 0.04);
+    material.uniforms.tint.value.lerp(ignitionWhite, ignition);
+    material.uniforms.opacity.value = (0.38 + power * 0.35 + ignition * 0.52)
+      * THREE.MathUtils.smoothstep(power, 0.001, 0.04);
+    rim.getWorldPosition(nozzle.position);
+    nozzle.direction.set(0, 1, 0).transformDirection(engine.matrixWorld);
   }
 
-  const positionInCamera = new THREE.Vector3();
-  const directionInCamera = new THREE.Vector3();
-  const emitter = { position: positionInCamera, direction: directionInCamera };
-  function readEmitter(camera: THREE.Camera) {
-    rim.getWorldPosition(positionInCamera).applyMatrix4(camera.matrixWorldInverse);
-    directionInCamera.set(0, 1, 0).transformDirection(engine.matrixWorld)
-      .transformDirection(camera.matrixWorldInverse);
-    return emitter;
-  }
-  return { update, readEmitter };
+  return { update, nozzle };
 }
 
 function makeRig(model: THREE.Group, clock: { value: number }) {
@@ -270,8 +274,40 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
 
   scene.add(rig);
   const wake = createWake(scene, terrain);
+  const nozzles = liftEngines.map(({ nozzle }) => nozzle);
+  const hoverWash = { value: nozzles.map(() => new THREE.Vector4()) };
 
-  const hoverWash = { value: new THREE.Vector3() };
+  function projectNozzle(nozzle: NozzleEffects, wash: THREE.Vector4) {
+    const { position, direction, ground } = nozzle;
+    nozzle.groundStrength = 0;
+    wash.z = 0;
+    if (nozzle.power < 0.004 || direction.y > -0.12 || position.y - groundHeight(position.x, position.z) > 5) return;
+
+    // March along the visible exhaust, then refine the first crossing of the terrain.
+    const maxReach = 4.4;
+    let low = 0;
+    for (let high = 0.55; high <= maxReach + 0.001; high += 0.55) {
+      ground.copy(position).addScaledVector(direction, high);
+      if (ground.y > groundHeight(ground.x, ground.z)) {
+        low = high;
+        continue;
+      }
+      let hit = high;
+      for (let step = 0; step < 4; step++) {
+        const mid = (low + hit) / 2;
+        ground.copy(position).addScaledVector(direction, mid);
+        if (ground.y > groundHeight(ground.x, ground.z)) low = mid;
+        else hit = mid;
+      }
+      ground.copy(position).addScaledVector(direction, hit);
+      ground.y = groundHeight(ground.x, ground.z);
+      nozzle.groundStrength = nozzle.power * (1 - THREE.MathUtils.smoothstep(hit, 0.9, maxReach))
+        * THREE.MathUtils.smoothstep(-direction.y, 0.12, 0.76);
+      wash.set(ground.x, ground.z, nozzle.groundStrength, 1 / (0.14 + 0.041 * hit * hit));
+      return;
+    }
+  }
+
   const terrainMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: tuning ? 0.96 : 0.72 });
   const surfaceDetail = tuning ? `
     vec2 cell = ground / 4.0;
@@ -338,7 +374,7 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
       .replace('#include <common>', `
         #include <common>
         varying vec3 terrainPoint;
-        uniform vec3 hoverWash;
+        uniform vec4 hoverWash[${nozzles.length}];
         ${valueNoise}
       `)
       .replace('#include <color_fragment>', `
@@ -348,9 +384,13 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
       `)
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
-        vec2 washDelta = terrainPoint.xz - hoverWash.xy;
-        float wash = exp(-dot(washDelta, washDelta) * 0.68) * hoverWash.z;
-        totalEmissiveRadiance += vec3(0.08, 0.31, 0.33) * wash;
+        float wash = 0.0;
+        for (int jet = 0; jet < ${nozzles.length}; jet++) {
+          vec4 spot = hoverWash[jet];
+          vec2 washDelta = ground - spot.xy;
+          wash += exp(-dot(washDelta, washDelta) * spot.w) * spot.z;
+        }
+        totalEmissiveRadiance += vec3(0.10, 0.47, 0.48) * wash;
       `);
     if (!tuning) {
       shader.uniforms.sandSun = { value: sunDirection };
@@ -411,14 +451,29 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
 
   const cameraGoal = new THREE.Vector3();
   const focus = new THREE.Vector3();
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let cameraHeading: number | undefined;
+  let ignition = 0;
+  let landingStrength = 0;
+  let landingAge = 1;
 
   function snapCamera() {
     cameraHeading = undefined;
+    ignition = landingStrength = 0;
+    landingAge = 1;
     wake.reset();
   }
 
-  const deckRotation = new THREE.Quaternion();
+  function igniteBoost(strength: number) {
+    ignition = strength;
+  }
+
+  function landCombo(ride: RideState, strength: number) {
+    landingStrength = strength;
+    landingAge = 0;
+    wake.landCombo(ride, strength);
+  }
+
   const inverseDeckTilt = new THREE.Quaternion();
   const nozzleAim = new THREE.Vector3();
 
@@ -428,7 +483,10 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     const snap = cameraHeading === undefined;
     rig.position.set(x, y, z);
     rig.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
-    deck.rotation.x = animateRider(ride, dt, snap);
+    landingAge += dt;
+    const compression = landingStrength * THREE.MathUtils.smoothstep(landingAge, 0, 0.07)
+      * (1 - THREE.MathUtils.smoothstep(landingAge, 0.085, 0.34));
+    deck.rotation.x = animateRider(ride, dt, snap, compression);
     const { x: moveX, z: moveZ } = ride.horizontalVelocity;
     const followMotion = THREE.MathUtils.smoothstep(Math.hypot(moveX, moveZ), 0.8, 4);
     cameraHeading ??= map.spawn.heading;
@@ -446,13 +504,12 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
       const { x, y, z, power } = ride.liftJets[index];
       // The plumes point opposite the solved force, even with the cosmetic deck lean.
       nozzleAim.set(-x, -y, -z).normalize().applyQuaternion(inverseDeckTilt);
-      engine.update(power, ride.flightLevel > 0 || ride.boostLevel > 0, nozzleAim);
+      engine.update(power, ride.flightLevel > 0 || ride.boostLevel > 0, nozzleAim, ignition);
+      projectNozzle(engine.nozzle, hoverWash.value[index]);
     });
-    const meanLift = ride.liftJets.reduce((sum, jet) => sum + jet.power, 0) / ride.liftJets.length;
-    hoverWash.value.set(x, z, (1 - THREE.MathUtils.smoothstep(ride.clearance, 0.9, 3.2)) * meanLift * 0.8);
-    wake.update(ride, rig.quaternion, deckRotation.multiplyQuaternions(rig.quaternion, deck.quaternion), meanLift, dt);
+    wake.update(ride, rig.quaternion, nozzles, dt);
 
-    const cameraDistance = 9.2 + speedBlend * 2.8;
+    const cameraDistance = 9.2 + speedBlend * 2.8 + (reducedMotion.matches ? 0 : ignition * 1.35);
     const camX = x - forwardX * cameraDistance;
     const camZ = z - forwardZ * cameraDistance;
     cameraGoal.set(camX, Math.max(y + 3.65, groundHeight(camX, camZ) + 2.2), camZ);
@@ -478,8 +535,22 @@ export async function createScene(viewport: HTMLElement, terrain: Terrain) {
     sun.target.position.set(x, y, z);
     sun.position.copy(sun.target.position).addScaledVector(sunDirection, 34);
     renderer.render(scene, camera);
+    ignition = THREE.MathUtils.damp(ignition, 0, 11, dt);
   }
 
-  const readEmitters = () => liftEngines.map((engine) => engine.readEmitter(camera));
-  return { addTerrain, render, snapCamera, readEmitters };
+  const soundEmitters = {
+    jets: nozzles.map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() })),
+    carve: { position: new THREE.Vector3(), intensity: 0 },
+  };
+  function readEmitters() {
+    for (const [index, nozzle] of nozzles.entries()) {
+      const emitter = soundEmitters.jets[index];
+      emitter.position.copy(nozzle.position).applyMatrix4(camera.matrixWorldInverse);
+      emitter.direction.copy(nozzle.direction).transformDirection(camera.matrixWorldInverse);
+    }
+    soundEmitters.carve.intensity = wake.carveEmitter.intensity;
+    soundEmitters.carve.position.copy(wake.carveEmitter.position).applyMatrix4(camera.matrixWorldInverse);
+    return soundEmitters;
+  }
+  return { addTerrain, render, snapCamera, readEmitters, igniteBoost, landCombo };
 }

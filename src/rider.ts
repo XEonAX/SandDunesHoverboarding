@@ -12,6 +12,7 @@ const poses = [
   { side: 0.28, forward: 0.08, crouch: 0.10, twist: -0.24 },
   { tuck: 1 },
   { tuck: 0.5 },
+  { tuck: 0.32, landing: true },
 ];
 
 // The GLB batches by material. Recover each separate piece of the suit so that
@@ -48,18 +49,18 @@ function suitPieces(geometry: BufferGeometry, toRider: Matrix4) {
 
 // Joint centers match assets/hoverboard.py, in board space. Interpolate the
 // rotations at half travel too so the leading glove swings around the rider.
-function tuckPose(amount: number) {
+function tuckPose(amount: number, landing = false) {
   const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
   function pivot(start: Vector3, target: Vector3, rotation: Quaternion) {
     return new Matrix4().makeRotationFromQuaternion(rotation)
       .setPosition(target.clone().sub(start.clone().applyQuaternion(rotation)));
   }
-  function aim(start: Vector3, end: Vector3, target: Vector3, direction: Vector3) {
+  function aim(start: Vector3, end: Vector3, target: Vector3, direction: Vector3, blend = amount) {
     const rotation = new Quaternion().setFromUnitVectors(end.clone().sub(start).normalize(), direction.normalize());
-    return pivot(start, target, new Quaternion().slerp(rotation, amount));
+    return pivot(start, target, new Quaternion().slerp(rotation, blend));
   }
   const hip = v(-0.05, 0.945, -0.04);
-  const drop = v(0, -0.145, 0.025).multiplyScalar(amount);
+  const drop = landing ? v(0, -0.20, 0.04) : v(0, -0.145, 0.025).multiplyScalar(amount);
   const hips = new Matrix4().makeTranslation(drop);
   const chest = pivot(hip, hip.clone().add(drop), new Quaternion().setFromAxisAngle(v(1, 0, 0), -0.62 * amount));
   const neck = v(0, 1.565, -0.185);
@@ -75,12 +76,16 @@ function tuckPose(amount: number) {
   const right = arm(v(0.226, 1.429, -0.073), v(0.468, 1.242, 0.123), v(0.681, 1.096, -0.018),
     v(0.17, 0.125, 0.29), v(0.11, -0.025, 0.27));
   function leg(joint: Vector3, knee: Vector3, ankle: Vector3, bent: Vector3) {
-    const thigh = aim(joint, knee, joint.clone().add(drop), bent.clone().sub(joint).sub(drop));
-    const shin = aim(ankle, knee, ankle, bent.clone().sub(ankle));
+    // Land with a deep knee bend while the arms stay out for balance.
+    const bend = landing ? 1 : amount;
+    const thigh = aim(joint, knee, joint.clone().add(drop), bent.clone().sub(joint).sub(drop), bend);
+    const shin = aim(ankle, knee, ankle, bent.clone().sub(ankle), bend);
     return { thigh, shin };
   }
-  const front = leg(v(-0.158, 0.944, -0.184), v(-0.236, 0.592, -0.509), v(-0.099, 0.272, -0.515), v(-0.347, 0.518, -0.512));
-  const rear = leg(v(0.047, 0.947, 0.095), v(0.276, 0.583, 0.275), v(0.112, 0.272, 0.547), v(0.35, 0.514, 0.32));
+  const front = leg(v(-0.158, 0.944, -0.184), v(-0.236, 0.592, -0.509), v(-0.099, 0.272, -0.515),
+    landing ? v(-0.380, 0.475, -0.482) : v(-0.347, 0.518, -0.512));
+  const rear = leg(v(0.047, 0.947, 0.095), v(0.276, 0.583, 0.275), v(0.112, 0.272, 0.547),
+    landing ? v(0.404, 0.493, 0.295) : v(0.35, 0.514, 0.32));
   const boot = new Matrix4();
   return (piece: Box3) => {
     const { x, y, z } = piece.getCenter(new Vector3());
@@ -126,7 +131,7 @@ export function createRiderAnimation(rider: Object3D) {
 
     const pieces = suitPieces(geometry, toRider);
     for (const pose of poses) {
-      const tuck = pose.tuck && tuckPose(pose.tuck);
+      const tuck = pose.tuck && tuckPose(pose.tuck, pose.landing);
       const matrices = new Map<Box3, Matrix4>();
       let transform: Matrix4;
       function deform(x: number, y: number, z: number, out: Vector3) {
@@ -176,8 +181,8 @@ export function createRiderAnimation(rider: Object3D) {
     meshWeights.push(object.morphTargetInfluences!);
   });
 
-  const weights = new Array<number>(7).fill(0);
-  return (ride: RideState, dt: number, snap: boolean) => {
+  const weights = new Array<number>(5).fill(0);
+  return (ride: RideState, dt: number, snap: boolean, landingCompression = 0) => {
     const { steer, brake } = ride.controls;
     const accelerate = MathUtils.smoothstep(ride.forwardAcceleration, 0.6, 14) * (1 - brake);
     const brace = brake * Math.max(
@@ -197,10 +202,13 @@ export function createRiderAnimation(rider: Object3D) {
     }
     // Crossfade through the half tuck using the same damped flight weight.
     const middle = 2 * Math.min(weights[4], 1 - weights[4]);
+    // Keep the underlying ride pose tracking input through the impact.
+    const riding = 1 - landingCompression;
     for (const influences of meshWeights) {
-      for (let i = 0; i < 4; i++) influences[i] = weights[i];
-      influences[4] = weights[4] - middle / 2;
-      influences[5] = middle;
+      for (let i = 0; i < 4; i++) influences[i] = weights[i] * riding;
+      influences[4] = (weights[4] - middle / 2) * riding;
+      influences[5] = middle * riding;
+      influences[6] = landingCompression;
     }
     return MathUtils.degToRad(7 * weights[1] - 5 * weights[0] - 7 * weights[4]);
   };

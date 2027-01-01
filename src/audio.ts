@@ -3,7 +3,10 @@ import { liftMounts } from './board';
 import type { RideState } from './physics';
 
 type JetEmitter = { position: Vector3Like; direction: Vector3Like };
-type ReadEmitters = () => readonly JetEmitter[];
+type ReadEmitters = () => {
+  jets: readonly JetEmitter[];
+  carve: { position: Vector3Like; intensity: number };
+};
 
 function createSoundstage(context: AudioContext) {
   const master = context.createGain();
@@ -52,6 +55,14 @@ function createSoundstage(context: AudioContext) {
     return wash(stereo, 0.82 + index * 0.13, index + 4);
   });
 
+  const sandPanner = context.createPanner();
+  sandPanner.panningModel = 'HRTF';
+  sandPanner.refDistance = 8;
+  sandPanner.rolloffFactor = 0.45;
+  sandPanner.connect(master);
+  const sandScrape = wash(sandPanner, 1.03, 6);
+  const sandHiss = wash(sandPanner, 1.28, 7);
+
   const jets = liftMounts.map((_, index) => {
     const panner = context.createPanner();
     panner.panningModel = 'HRTF';
@@ -66,6 +77,7 @@ function createSoundstage(context: AudioContext) {
     cutoff.connect(volume);
     return {
       panner,
+      input: cutoff,
       cutoff: cutoff.frequency,
       volume: volume.gain,
       air: wash(cutoff, 0.93 + index * 0.039, index),
@@ -78,20 +90,24 @@ function createSoundstage(context: AudioContext) {
     param.setTargetAtTime(target, context.currentTime, time);
   }
 
-  function pulse(start: number, end: number, level: number, duration: number) {
-    const now = context.currentTime;
+  const pulses = new Set<OscillatorNode>();
+  function pulse(start: number, end: number, level: number, duration: number,
+    { destination = master, delay = 0 }: { destination?: AudioNode; delay?: number } = {}) {
+    const now = context.currentTime + delay;
     const note = context.createOscillator();
-    const volume = channel();
+    const volume = channel(destination);
     note.frequency.setValueAtTime(start, now);
     note.frequency.exponentialRampToValueAtTime(end, now + duration * 0.6);
     volume.gain.setValueAtTime(0, now);
-    volume.gain.linearRampToValueAtTime(level, now + 0.008);
-    volume.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    volume.gain.linearRampToValueAtTime(Math.max(0.0001, level), now + 0.008);
+    volume.gain.exponentialRampToValueAtTime(0.00003, now + duration);
     note.connect(volume);
     note.onended = () => {
+      pulses.delete(note);
       note.disconnect();
       volume.disconnect();
     };
+    pulses.add(note);
     note.start(now);
     note.stop(now + duration);
   }
@@ -99,7 +115,7 @@ function createSoundstage(context: AudioContext) {
   let airborne = false;
   let descent = 0;
 
-  function update(ride: RideState, dt: number, emitters: readonly JetEmitter[]) {
+  function update(ride: RideState, dt: number, emitters: ReturnType<ReadEmitters>) {
     const { speed, verticalSpeed, liftJets, flightLevel, boostLevel, landing } = ride;
     const flow = MathUtils.smoothstep(Math.hypot(speed, verticalSpeed), 4, 56);
     for (const [index, voice] of wind.entries()) {
@@ -107,8 +123,19 @@ function createSoundstage(context: AudioContext) {
       glide(voice.gain, flow ** 1.25 * (landing.airborne ? 0.30 : 0.19), 0.18);
     }
 
+    const { position: sandPosition, intensity } = emitters.carve;
+    if (intensity > 0) {
+      glide(sandPanner.positionX, sandPosition.x, 0.035);
+      glide(sandPanner.positionY, sandPosition.y, 0.035);
+      glide(sandPanner.positionZ, sandPosition.z, 0.035);
+    }
+    glide(sandScrape.frequency, 1420 + intensity * 830, 0.065);
+    glide(sandHiss.frequency, 3650 + intensity * 2200, 0.065);
+    glide(sandScrape.gain, 0.35 * intensity ** 0.88, 0.052);
+    glide(sandHiss.gain, 0.19 * intensity ** 1.4, 0.058);
+
     for (const [index, jet] of jets.entries()) {
-      const { position, direction } = emitters[index];
+      const { position, direction } = emitters.jets[index];
       const { x, y, z } = position;
       glide(jet.panner.positionX, x, 0.035);
       glide(jet.panner.positionY, y, 0.035);
@@ -150,12 +177,22 @@ function createSoundstage(context: AudioContext) {
       airborne = false;
       descent = 0;
       for (const voice of wind) glide(voice.gain, 0, 0.015);
+      glide(sandScrape.gain, 0, 0.015);
+      glide(sandHiss.gain, 0, 0.015);
       for (const jet of jets) glide(jet.volume, 0, 0.015);
+      for (const note of pulses) note.stop();
+      pulses.clear();
     },
-    playStunt() {
-      pulse(660, 704, 0.060, 0.52);
-      pulse(995, 1053, 0.027, 0.39);
-      pulse(1722, 1740, 0.012, 0.23);
+    playBoost(strength: number) {
+      for (const [index, jet] of jets.entries()) {
+        pulse(133 + index * 4, 49, 0.068 * strength, 0.21, { destination: jet.input });
+        pulse(540, 310 + index * 9, 0.020 * strength, 0.12, { destination: jet.input, delay: 0.01 });
+      }
+    },
+    playStunt(strength: number) {
+      pulse(558, 583, 0.106 * strength, 0.42);
+      pulse(875, 1047, 0.063 * strength, 0.41, { delay: 0.034 });
+      if (strength > 0.55) pulse(1399, 1568, 0.04 * strength, 0.43, { delay: 0.087 });
     },
   };
 }
@@ -192,6 +229,7 @@ export function createRideAudio() {
     },
     update: (ride: RideState, dt: number, readEmitters: ReadEmitters) => stage?.update(ride, dt, readEmitters()),
     reset: () => stage?.reset(),
-    playStunt: () => stage?.playStunt(),
+    playBoost: (strength: number) => stage?.playBoost(strength),
+    playStunt: (strength: number) => stage?.playStunt(strength),
   };
 }

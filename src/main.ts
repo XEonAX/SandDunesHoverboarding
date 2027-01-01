@@ -122,6 +122,26 @@ async function start() {
   let highestHeight = 0;
   let lastStunt = currentRide.landedStunt;
   let stuntUntil = 0;
+  let meterPulse: Animation | undefined;
+  let boostWarmup = 0;
+  let boostPeak = 0;
+  let boostQuiet = 0;
+
+  function updateBoostCue(level: number) {
+    boostQuiet = level < 0.018 ? boostQuiet + fixedStep : 0;
+    if (boostQuiet >= 0.12) boostWarmup = boostPeak = 0;
+    if (boostWarmup < 0 || (level < 0.06 && boostWarmup === 0)) return;
+
+    // Sample the first three steps of delivered thrust so light and sound match the spool-up.
+    boostPeak = Math.max(boostPeak, level);
+    boostWarmup += fixedStep;
+    if (boostWarmup >= 3 * fixedStep) {
+      const strength = Math.sqrt(boostPeak);
+      scene.igniteBoost(strength);
+      audio.playBoost(strength);
+      boostWarmup = -1;
+    }
+  }
 
   function snapRide() {
     previousRide = currentRide;
@@ -136,11 +156,13 @@ async function start() {
     pointers.clear();
     physics.reset();
     audio.reset();
+    meterPulse?.cancel();
     currentRide = physics.read();
     lastStunt = undefined;
     stuntCombo.hidden = true;
     stuntReward.textContent = '';
     stuntUntil = 0;
+    boostWarmup = boostPeak = boostQuiet = 0;
     snapRide();
     accumulator = 0;
   }
@@ -214,6 +236,27 @@ async function start() {
       previousRide = currentRide;
       physics.step({ lean, steer, yaw, lift, boost });
       currentRide = physics.read();
+      updateBoostCue(currentRide.boostLevel);
+      const stunt = currentRide.landedStunt;
+      if (stunt && stunt !== lastStunt) {
+        lastStunt = stunt;
+        stuntUntil = time + 2800;
+        stuntReward.textContent = stunt.energy > 0
+          ? `${stunt.name} landed · +${formatCharge(stunt.energy)}`
+          : `${stunt.name} landed · Reserve full`;
+        if (stunt.energy > 0) {
+          const strength = Math.sqrt(Math.min(1, stunt.energy / 120_000));
+          scene.landCombo(currentRide, strength);
+          audio.playStunt(strength);
+          meterPulse?.cancel();
+          const idle = 'brightness(1) drop-shadow(0 0 0 transparent)';
+          meterPulse = flightMeter.animate([
+            { filter: idle },
+            { filter: `brightness(${1 + strength}) drop-shadow(0 0 ${3 + strength * 10}px #8effdd)`, offset: 0.12 },
+            { filter: idle },
+          ], { duration: 280 + 200 * strength, easing: 'ease-out' });
+        }
+      }
       const height = Math.max(0, currentRide.clearance);
       lowestHeight = Math.min(lowestHeight, height);
       highestHeight = Math.max(highestHeight, height);
@@ -221,15 +264,7 @@ async function start() {
       accumulator -= fixedStep;
     }
 
-    const stunt = currentRide.landedStunt;
-    if (stunt && stunt !== lastStunt) {
-      lastStunt = stunt;
-      stuntUntil = time + 2800;
-      stuntReward.textContent = stunt.energy > 0
-        ? `${stunt.name} landed · +${formatCharge(stunt.energy)}`
-        : `${stunt.name} landed · Reserve full`;
-      audio.playStunt();
-    } else if (time >= stuntUntil && stuntReward.textContent) {
+    if (time >= stuntUntil && stuntReward.textContent) {
       stuntReward.textContent = '';
     }
 
