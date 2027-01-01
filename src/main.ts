@@ -241,9 +241,9 @@ async function start() {
       if (stunt && stunt !== lastStunt) {
         lastStunt = stunt;
         stuntUntil = time + 2800;
-        stuntReward.textContent = stunt.energy > 0
-          ? `${stunt.name} landed · +${formatCharge(stunt.energy)}`
-          : `${stunt.name} landed · Reserve full`;
+        const count = stunt.turns > 1 ? ` · ${stunt.turns} turns` : '';
+        const reward = stunt.energy > 0 ? `+${formatCharge(stunt.energy)}` : 'Reserve full';
+        stuntReward.textContent = `${stunt.name} landed${count} · ${reward}`;
         if (stunt.energy > 0) {
           const strength = Math.sqrt(Math.min(1, stunt.energy / 120_000));
           scene.landCombo(currentRide, strength);
@@ -361,7 +361,8 @@ async function start() {
     if (flightLevelLabel.textContent !== flightStatus) flightLevelLabel.textContent = flightStatus;
 
     const combo = currentRide.stuntCombo;
-    const comboText = combo ? `${combo.name} · ${formatCharge(combo.energy)} on landing` : '';
+    const count = combo && combo.turns > 1 ? ` · ${combo.turns} turns` : '';
+    const comboText = combo ? `${combo.name}${count} · ${formatCharge(combo.energy)} on landing` : '';
     if (stuntCombo.textContent !== comboText) stuntCombo.textContent = comboText;
     stuntCombo.hidden = !combo;
 

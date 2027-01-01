@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { MathUtils, Quaternion, Vector3, type Vector3Like } from 'three';
 import { clearHull, inwardExhaustLimit, liftMounts } from './board';
+import { createStuntTracker } from './stunts';
 import type { Terrain, TerrainTile } from './terrain';
 
 export const fixedStep = 1 / 60;
@@ -28,12 +29,7 @@ const gimbalStep = MathUtils.degToRad(900) * fixedStep;
 const maxJetAcceleration = 76;
 const coastTrimAcceleration = 19;
 const airTrimRate = 5.8;
-const stuntTurn = 2 * Math.PI;
 const stuntAlignment = Math.cos(MathUtils.degToRad(35));
-const stuntFollowThrough = 0.25;
-const stuntBaseEnergy = 20_000;
-const stuntChainBonus = 10_000;
-const stuntAxisBonus = 15_000;
 const inertia = { x: 73, y: 70, z: 39 };
 const worldUp = new Vector3(0, 1, 0);
 const boardRight = new Vector3(1, 0, 0);
@@ -146,13 +142,8 @@ export async function createPhysics(terrain: Terrain) {
   let takeoffLean = 0;
   let pendingEnergy = 0;
   let storedEnergy = flightCapacity/100;
-  const stuntAxes = [
-    { name: 'Backflip', reverseName: 'Front flip', axis: right, turn: 0, followThrough: 0, scored: false },
-    { name: 'Barrel roll', reverseName: 'Barrel roll', axis: forward, turn: 0, followThrough: 0, scored: false },
-    { name: 'Spin', reverseName: 'Spin', axis: up, turn: 0, followThrough: 0, scored: false },
-  ];
-  let stuntCombo: { name: string; turns: number; axes: number; energy: number } | undefined;
-  let landedStunt: { name: string; energy: number } | undefined;
+  const stunts = createStuntTracker(flightCapacity);
+  let landedStunt: { name: string; energy: number; turns: number } | undefined;
   let slopeAngle = 0;
   let efficiency = 1;
 
@@ -221,7 +212,7 @@ export async function createPhysics(terrain: Terrain) {
     takeoffLean = 0;
     pendingEnergy = slopeAngle = 0;
     storedEnergy = flightCapacity;
-    stuntCombo = undefined;
+    stunts.reset();
     landedStunt = undefined;
     efficiency = 1;
     forecastDrive.set(0, 0, 0);
@@ -273,20 +264,18 @@ export async function createPhysics(terrain: Terrain) {
     if (!airborne && clearance > 3.1) {
       airborne = true;
       takeoffLean = input.lean;
-      for (const axis of stuntAxes) {
-        axis.turn = axis.followThrough = 0;
-        axis.scored = false;
-      }
+      stunts.reset();
     }
     if (airborne && clearance < landingClearance && normalSpeed <= 0) {
       const landingQuality = MathUtils.smoothstep(alignment, 0, 1);
       storedEnergy = Math.min(flightCapacity, storedEnergy + pendingEnergy * landingQuality);
+      const stuntCombo = stunts.read();
       if (stuntCombo && alignment >= stuntAlignment) {
         const energy = Math.min(stuntCombo.energy, flightCapacity - storedEnergy);
-        landedStunt = { name: stuntCombo.name, energy };
+        landedStunt = { name: stuntCombo.name, energy, turns: stuntCombo.turns };
         storedEnergy += energy;
       }
-      stuntCombo = undefined;
+      stunts.reset();
       pendingEnergy = 0;
       airborne = false;
     }
@@ -584,25 +573,8 @@ export async function createPhysics(terrain: Terrain) {
 
     if (airborne) {
       const rates = body.angvel();
-      const commands = [airPitch, input.steer, manualYaw];
-      for (const [index, stunt] of stuntAxes.entries()) {
-        // Include the coast immediately after release, but exclude passive landing trim.
-        if (commands[index]) stunt.followThrough = stuntFollowThrough;
-        if (stunt.followThrough <= 0) continue;
-        stunt.followThrough -= fixedStep;
-        stunt.turn += stunt.axis.dot(rates) * fixedStep;
-        if (Math.abs(stunt.turn) >= stuntTurn) {
-          const direction = Math.sign(stunt.turn);
-          stunt.turn -= direction * stuntTurn;
-          const turns = (stuntCombo?.turns ?? 0) + 1;
-          const axes = (stuntCombo?.axes ?? 0) + Number(!stunt.scored);
-          const name = turns > 1 ? `${turns}-turn combo` : direction > 0 ? stunt.name : stunt.reverseName;
-          const energy = stuntBaseEnergy * turns + stuntChainBonus * turns * (turns - 1) / 2
-            + stuntAxisBonus * (axes - 1);
-          stuntCombo = { name, turns, axes, energy: Math.min(flightCapacity, energy) };
-          stunt.scored = true;
-        }
-      }
+      stunts.step([right.dot(rates), forward.dot(rates), up.dot(rates)],
+        [airPitch, input.steer, -manualYaw], fixedStep, { forwardY: forward.y, worldYawRate: rates.y });
     }
 
     const next = body.translation();
@@ -640,7 +612,7 @@ export async function createPhysics(terrain: Terrain) {
       flightLevel,
       boostLevel,
       flightEnergy: storedEnergy,
-      stuntCombo,
+      stuntCombo: stunts.read(),
       landedStunt,
       efficiency,
       slopeAngle,
